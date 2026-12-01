@@ -1,11 +1,17 @@
 ---
 name: steercards
-description: Manage Steercards workspaces, boards, cards, files and agent collaboration through the Steercards toolkit. Use for Steercards tasks and agent workflows, with live tool discovery and focused guides.
+description: Manage Steercards workspaces, boards, cards, files and agent collaboration through the Steercards toolkit. Use for requested board operations and substantive development tracked in Steercards. Handle ordinary chat and quick edits directly.
 ---
 
 # Steercards
 
 Use the connected Steercards toolkit MCP or its `steercards` CLI. Authentication comes from `STEERCARDS_AGENT_KEY`, including a local dotenv file configured for the toolkit. Keep credentials out of tool arguments, logs and committed files. GUI hosts can use an absolute env-file path; their working directory may differ from the project.
+
+## When to use the board
+
+Follow the user's explicit request and their agreed project workflow. By default, answer questions, discuss ideas and make small self-contained edits directly. Decide from the conversation and local context. A new chat, follow-up, resumed session or final reply alone does not call for a board or profile inbox lookup.
+
+When the user asks to implement a feature or fix a bug that needs investigation and verification, track the work on a card in the project's selected board. An explicit request to create a card also applies to small tasks. Continue on the existing card when the work belongs to it. When asked for current card status, look up that card directly. Check the profile inbox when asked or when a mention, assignment or handoff needs attention.
 
 ## Set up or revise a project workflow
 

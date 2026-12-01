@@ -12,7 +12,7 @@ Record all four purposes using the actual field names, IDs and types: assignee (
 
 ## Intake and planning
 
-Main work types. How a request becomes a card or how an eligible next card is selected. Planning/confirmation expectations and scope-change handling.
+Main work types. Record the chosen threshold for a new card, when to continue an existing card and when to work directly. The suggested default tracks substantive development when implementation begins and honors explicit card requests. Ordinary chat and quick edits need no board lookup. For board-driven intake, record how an eligible next card is selected. Planning/confirmation expectations and scope-change handling.
 
 ## Roles and identity
 
@@ -20,7 +20,7 @@ For each selected role: responsibility, boundaries, dispatcher/reviewer relation
 
 ## Work and completion
 
-Actual board status meanings, when work starts, handoff expectations, required checks, reviewer/human acceptance, completion evidence and who marks completion. State badge/ownership/inbox duties by reference to the connected toolkit's contracts.
+Actual board status meanings, when work starts, handoff expectations, required checks, reviewer/human acceptance, completion evidence and who marks completion. State badge and ownership duties for actual card work. Record the agreed inbox triggers, normally an explicit request or a relevant mention, assignment or handoff.
 
 ## Autonomous actions
 

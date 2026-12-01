@@ -33,7 +33,8 @@ const cardDiscoveryInstructions = [
   'Deduplicate by stable card ID/current key; preserve source URLs/statuses, grouped matches, searched scope and cursor limits. Continue an incomplete page with the same command and all input options, or disclose partial results. This is not semantic search or proof of all-card coverage.',
   'Use direct lookup for known keys, list_participant_cards for active board cards by participant, and get_board/live schemas for other property structure. Read the exploration guide when needed.',
 ].join(' ');
-const instructions = 'Steercards tools use progressive discovery. In compact mode search tool metadata, describe the selected tool to obtain its current schema, then call it with matching arguments. ' + cardDiscoveryInstructions + ' Read the Steercards guide for workflows. Tool schemas are fetched from the authenticated upstream server. Respect isError and structuredContent. Never automatically retry a mutation after a network failure; read current state first. The upstream rate limit is 120 requests per minute; follow Retry-After. ' + cardWorkInstructions;
+const intakeInstructions = 'Follow the agreed project workflow. By default, handle ordinary chat and quick edits directly without a board or inbox lookup. Track substantive development when implementation begins, reuse an existing card for related work, and honor explicit card requests. Check the profile inbox when requested or when a mention, assignment or handoff needs attention.';
+const instructions = intakeInstructions + ' Steercards tools use progressive discovery. In compact mode search tool metadata, describe the selected tool to obtain its current schema, then call it with matching arguments. ' + cardDiscoveryInstructions + ' Read the Steercards guide for workflows. Tool schemas are fetched from the authenticated upstream server. Respect isError and structuredContent. Never automatically retry a mutation after a network failure; read current state first. The upstream rate limit is 120 requests per minute; follow Retry-After. ' + cardWorkInstructions;
 
 export async function getGuide(topic = 'overview'): Promise<string> {
   if (!guideTopics.includes(topic as typeof guideTopics[number])) {
@@ -46,7 +47,7 @@ export async function getGuide(topic = 'overview'): Promise<string> {
 const compactTools: Tool[] = [
   {
     name: 'steercards_search_tools', title: 'Search Steercards tools',
-    description: 'Search the live upstream catalog by tool name and description. ' + cardDiscoveryInstructions + ' Returns compact metadata without schemas; describe a match before calling it. An empty query browses the catalog.',
+    description: intakeInstructions + ' Search the live upstream catalog by tool name and description. ' + cardDiscoveryInstructions + ' Returns compact metadata without schemas; describe a match before calling it. An empty query browses the catalog.',
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 10 } }, required: ['query'], additionalProperties: false },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   },

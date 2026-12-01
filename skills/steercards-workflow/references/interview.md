@@ -5,7 +5,7 @@ Ask in the user's language, 1–3 questions at a time. Offer a few meaningful ch
 ## Work and intake
 
 - “주로 어떤 작업을 맡기나요?” Features, bug fixes, UI improvements, refactoring, custom; allow multiple choices. A concrete recent task can clarify an unfamiliar category.
-- “일을 어떻게 시작할까요?” Create a card from a conversational request; work on cards the user names; choose the next eligible card from the selected board. For board selection, define eligible statuses, priority/dependency handling and whether the user wants to confirm the next task. Do not promise background polling.
+- “일을 어떻게 시작할까요?” Offer to track substantive development from implementation onward and handle questions and quick edits directly. Other choices include working only on named cards or selecting the next eligible card from the board. For board selection, define eligible statuses, priority/dependency handling and whether the user wants to confirm the next task. Do not promise background polling.
 - Choose the workspace/project/board only if actual discovery leaves ambiguity or the user needs a new one. Prefer current statuses and fields. A new board or field must be included in the final preview, not created during discovery.
 
 ## Board fields

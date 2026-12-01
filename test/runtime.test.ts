@@ -242,6 +242,8 @@ test('compact and full local MCP modes expose their contract and preserve upstre
       t.after(async () => { await client.close(); await server.close(); });
       assert.deepEqual(client.getServerVersion(), { name: packageName, version: packageVersion });
       const instructions = client.getInstructions() ?? '';
+      assert.match(instructions, /ordinary chat and quick edits directly without a board or inbox lookup/);
+      assert.match(instructions, /Track substantive development when implementation begins/);
       for (const contract of ['set_agent_status', 'clear_agent_status', 'working', 'waiting_for_input', 'question', 'error', '5 minutes', '10-minute', 'claimFence', 'run heartbeat', 'read-only lookups', 'even when the turn ends']) {
         assert.ok(instructions.includes(contract), `initialize must expose card-work guidance for ${contract}`);
       }
