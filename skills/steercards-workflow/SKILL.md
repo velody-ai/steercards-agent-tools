@@ -24,7 +24,7 @@ Use [interview.md](references/interview.md) as a branching question bank, not a 
 Establish these six decisions, skipping ones the user or existing confirmed workflow already answers:
 
 1. Main work: features, bugs, UI, refactoring, or custom work; allow multiple choices. Derive the board’s type options from these actual work categories and confirm them, preserving existing options rather than imposing a fixed list.
-2. Intake: conversational requests become cards, explicitly chosen cards, or selecting the next eligible work from a board.
+2. Intake: recommend handling discussion and quick edits directly and tracking substantive implementation on a new or existing card when work begins. Honor explicit card requests. Users can choose a different intake policy, including named cards or the next eligible board item. For generated workflows and role instructions, limit inbox checks to requested checks and relevant mentions, assignments or handoffs by default.
 3. Agent structure: one agent, implementation plus review, or a role-based team.
 4. Completion: implementation and checks, PR, review/merge, or deployment and production QA; identify who verifies and marks completion.
 5. Autonomy: separately decide file edits, commits, PR creation, merges, deployments and database changes.

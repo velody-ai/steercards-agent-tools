@@ -2,6 +2,12 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.3.3 개발 작업의 카드 등록과 수신함 조회 기준
+
+- 기본 스킬과 MCP 안내는 본격적인 개발 착수와 명시적인 등록 요청을 카드로 추적합니다. 대화와 작은 수정은 직접 처리하고 기존 카드에 속하는 후속 작업은 그 카드에서 이어갑니다.
+- 수신함 조회는 명시적인 요청과 처리할 멘션·배정·인계가 계기입니다. 워크플로우 인터뷰와 템플릿에도 같은 기본값을 제안합니다.
+- 기존 프로젝트 문서에 매번 카드를 만들거나 수신함을 확인하도록 정했다면 “스티어카드 워크플로우 수정하자”로 해당 규칙을 바꿀 수 있습니다.
+
 ## 0.3.2 워크플로우 기본 보드 필드 (SC-674)
 
 - `steercards-workflow` 완료 결과에 담당자(`participant`), 우선순위(`priority`), 유형(`select`), PR(`url`) 필드를 포함합니다. 유형 선택지는 인터뷰에서 실제 업무에 맞춰 정하며, 미리보기와 적용 후 검증에도 필드 구성을 기록합니다.
