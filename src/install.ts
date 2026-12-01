@@ -19,22 +19,23 @@ export function selectedSkill(value = 'steercards'): SkillName {
 export const clients = ['claude-code', 'codex', 'codex-app', 'codex-cli', 'cursor', 'claude-desktop'] as const;
 export type Client = typeof clients[number];
 
-export function clientConfig(client: string, options: { cwd?: string; local?: boolean; mode?: string; url?: string; envFile?: string } = {}): string {
+export function clientConfig(client: string, options: { cwd?: string; local?: boolean; mode?: string; url?: string; envFile?: string; runtimePath?: string } = {}): string {
   if (!clients.includes(client as Client)) throw new Error(`Unknown client. Choose ${clients.join(', ')}.`);
   const mode = options.mode ?? 'compact';
   if (!['compact', 'full'].includes(mode)) throw new Error('Mode must be compact or full.');
   const cwd = resolve(options.cwd ?? process.cwd());
   // Node 22 pre-scans --env-file even after the script path. Protect both the
   // local Node process and the outer npx process before passing CLI options.
-  const args = options.local ? ['--', join(packageRoot, 'dist', 'cli.js')] : ['-y', '--', `${packageInfo.name}@latest`];
+  const executable = options.local ? join(packageRoot, 'dist', 'cli.js') : options.runtimePath;
+  const args = executable ? ['--', executable] : ['-y', '--', `${packageInfo.name}@${packageInfo.version}`];
   args.push('serve');
-  if (!options.local) args.push('--client', client.startsWith('codex') ? 'codex' : client);
+  if (options.runtimePath) args.push('--client', client.startsWith('codex') ? 'codex' : client);
   args.push('--cwd', cwd, '--mode', mode);
   if (options.envFile) args.push('--env-file', resolve(cwd, options.envFile));
   if (options.url) {
     args.push('--url', validateMcpUrl(options.url));
   }
-  const command = options.local ? process.execPath : 'npx';
+  const command = executable ? process.execPath : 'npx';
   if (client.startsWith('codex')) return `[mcp_servers.steercards]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(args)}\n`;
   return JSON.stringify({ mcpServers: { steercards: { ...(client === 'cursor' ? { type: 'stdio' } : {}), command, args } } }, null, 2) + '\n';
 }

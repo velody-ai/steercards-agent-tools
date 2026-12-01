@@ -1,6 +1,6 @@
 {
   "name": "@steercards/agent-tools",
-  "version": "0.3.3",
+  "version": "0.3.4",
   "description": "Progressive MCP discovery, CLI and agent skills for Steercards",
   "type": "module",
   "license": "MIT",
@@ -26,11 +26,12 @@
     "docs/releases.md"
   ],
   "scripts": {
-    "build": "tsc",
+    "build": "tsc && node scripts/build-runtime.mjs",
     "test": "node --import tsx --test test/*.test.ts",
     "test:package": "npm run build && node --test test/package.test.mjs",
     "check": "tsc --noEmit",
-    "prepack": "npm run build"
+    "prepack": "npm run build",
+    "pretest": "node scripts/build-runtime.mjs"
   },
   "dependencies": {
     "@modelcontextprotocol/sdk": "1.32.1",
@@ -41,6 +42,7 @@
   },
   "devDependencies": {
     "@types/node": "^22.19.0",
+    "esbuild": "0.28.2",
     "tsx": "^4.20.6",
     "typescript": "^5.9.3"
   },

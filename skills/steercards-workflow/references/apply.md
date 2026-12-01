@@ -16,7 +16,7 @@ Only changes in the preview are authorized. Creating profiles, linking keys, add
 4. Resolve the client's actual instruction entrypoint as described in `clients.md`. Use a reference/import to the same document; do not maintain duplicate workflow bodies.
 5. A revision edits only the relevant decisions. Reuse the old profile/role/status/field mappings unless the approved change replaces them. Do not turn this particular project's permissions or conventions into universal defaults.
 
-Generated workflow and role files belong to the user. Save them outside installed `skills/` folders and `.steercards/setup/` ownership manifests. Package startup synchronization must never manage them.
+Generated workflow and role files belong to the user. Save them outside installed `skills/` folders and `.steercards/setup/` ownership manifests. The installer leaves those user-owned files under project control.
 
 ## Roles, profiles and boards
 

@@ -1,4 +1,3 @@
-import { readFile } from 'node:fs/promises';
 import { Server } from '@modelcontextprotocol/sdk/server/index.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import {
@@ -7,9 +6,13 @@ import {
   type CallToolResult, type Tool,
 } from '@modelcontextprotocol/sdk/types.js';
 import type { Runtime } from './runtime.js';
-import { packageInfo } from './package.js';
+import { packageInfo, readGuide } from './package.js';
 
-export interface ServerOptions { mode: 'compact' | 'full' }
+export interface ServerOptions {
+  mode: 'compact' | 'full';
+  updateNotice?: string;
+  checkUpdates?: () => Promise<string | undefined>;
+}
 
 const guideTopics = ['overview', 'discovery', 'exploration', 'cards', 'profiles', 'claims-runs', 'context', 'files', 'collaboration'] as const;
 const guideUri = 'steercards://guide/';
@@ -40,8 +43,7 @@ export async function getGuide(topic = 'overview'): Promise<string> {
   if (!guideTopics.includes(topic as typeof guideTopics[number])) {
     throw new Error(`Unknown guide topic. Choose ${guideTopics.join(', ')}.`);
   }
-  const path = topic === 'overview' ? '../skills/steercards/SKILL.md' : `../skills/steercards/references/${topic}.md`;
-  return readFile(new URL(path, import.meta.url), 'utf8');
+  return readGuide(topic);
 }
 
 const compactTools: Tool[] = [
@@ -85,14 +87,21 @@ function assertKeys(args: Record<string, unknown>, keys: string[]): void {
 }
 
 /** Low-level Server preserves arbitrary upstream JSON Schemas and tool metadata. */
-export function createServer(runtime: Runtime, { mode }: ServerOptions): Server {
+export function createServer(runtime: Runtime, { mode, updateNotice, checkUpdates }: ServerOptions): Server {
   if (mode !== 'compact' && mode !== 'full') throw new Error('Server mode must be compact or full.');
   const server = new Server({ name: packageInfo.name, version: packageInfo.version }, {
-    capabilities: { tools: {}, resources: {} }, instructions,
+    capabilities: {
+      tools: checkUpdates && mode === 'compact' ? { listChanged: true } : {},
+      resources: {}, ...(checkUpdates ? { logging: {} } : {}),
+    },
+    instructions: updateNotice ? updateNotice + '\n\n' + instructions : instructions,
   });
-  server.setRequestHandler(ListToolsRequestSchema, async () => ({
-    tools: mode === 'compact' ? structuredClone(compactTools) : await runtime.listTools({ refresh: true }),
-  }));
+  server.setRequestHandler(ListToolsRequestSchema, async () => {
+    if (mode === 'full') return { tools: await runtime.listTools({ refresh: true }) };
+    const tools = structuredClone(compactTools);
+    if (updateNotice) tools[0].description = updateNotice + '\n\n' + tools[0].description;
+    return { tools };
+  });
   server.setRequestHandler(CallToolRequestSchema, async request => {
     const args = request.params.arguments ?? {};
     if (mode === 'full') return runtime.callTool(request.params.name, args);
@@ -133,7 +142,25 @@ export function createServer(runtime: Runtime, { mode }: ServerOptions): Server 
     if (!guideTopics.includes(topic as typeof guideTopics[number])) throw new McpError(ErrorCode.InvalidParams, 'Unknown guide resource.');
     return { contents: [{ uri: request.params.uri, mimeType: 'text/markdown', text: await getGuide(topic) }] };
   });
-  server.onclose = () => { void runtime.close().catch(() => {}); };
+  let timer: NodeJS.Timeout | undefined;
+  if (checkUpdates) {
+    const notifyIfChanged = async () => {
+      const notice = await checkUpdates();
+      if (!timer || !notice || notice === updateNotice) return;
+      updateNotice = notice;
+      process.stderr.write(notice + '\n');
+      await server.sendLoggingMessage({ level: 'notice', logger: 'steercards', data: notice });
+      if (mode === 'compact') await server.sendToolListChanged();
+    };
+    server.oninitialized = () => {
+      if (!timer) timer = setInterval(() => { void notifyIfChanged().catch(() => {}); }, 24 * 60 * 60 * 1000).unref();
+    };
+  }
+  server.onclose = () => {
+    clearInterval(timer);
+    timer = undefined;
+    void runtime.close().catch(() => {});
+  };
   return server;
 }
 

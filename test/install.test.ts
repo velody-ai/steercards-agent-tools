@@ -4,7 +4,7 @@ import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, symlink } from 'node
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { unzipSync, strFromU8 } from 'fflate';
-import { clientConfig, installSkill, exportSkill, clients } from '../src/install.js';
+import { packageInfo, clientConfig, installSkill, exportSkill, clients } from '../src/install.js';
 
 async function fixture(t: { after: (cb: () => Promise<void>) => void }) {
   const root = await realpath(await mkdtemp(join(tmpdir(), 'steercards-install-')));
@@ -35,14 +35,11 @@ test('every client config pins project and mode without reading dotenv', () => {
   assert.throws(() => clientConfig('codex', { url: 'https://user:secret@example.com/api/mcp' }));
 });
 
-test('npm client commands use latest with a canonical startup-sync client; local commands stay fixed', () => {
+test('unmanaged config snippets name the exact installer version', () => {
   for (const client of clients) {
     const generated = clientConfig(client);
-    assert.ok(generated.includes('@steercards/agent-tools@latest'));
-    assert.ok(generated.includes('--client'));
-    assert.ok(generated.includes(client.startsWith('codex') ? 'codex' : client));
-    assert.ok(!clientConfig(client, { local: true }).includes('--client'));
-    assert.ok(!clientConfig(client, { local: true }).includes('@latest'));
+    assert.ok(generated.includes(`@steercards/agent-tools@${packageInfo.version}`));
+    assert.ok(!generated.includes('@latest'));
   }
 });
 
