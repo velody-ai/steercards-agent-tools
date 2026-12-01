@@ -2,6 +2,11 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.3.4 설치 버전 고정과 업데이트 알림
+
+- npm 관리 설치는 잠긴 의존성과 가이드가 포함된 실행 파일을 프로젝트에 저장합니다. MCP는 연결 때와 24시간마다 최신 안정 버전 메타데이터를 확인하고 업데이트 명령을 안내합니다.
+- 이전 `@latest serve` 설치는 재연결 전에 정확한 버전의 `setup`을 실행해 전환합니다. 이후 선택한 버전의 `setup`을 실행할 때만 런타임·설정·스킬을 갱신합니다.
+
 ## 0.3.3 개발 작업의 카드 등록과 수신함 조회 기준
 
 - 기본 스킬과 MCP 안내는 본격적인 개발 착수와 명시적인 등록 요청을 카드로 추적합니다. 대화와 작은 수정은 직접 처리하고 기존 카드에 속하는 후속 작업은 그 카드에서 이어갑니다.

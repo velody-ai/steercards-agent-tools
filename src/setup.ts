@@ -6,7 +6,7 @@ import { isDeepStrictEqual } from 'node:util';
 import { applyEdits, getNodeValue, modify, parseTree, type Node, type ParseError } from 'jsonc-parser';
 import { parse as parseToml } from 'smol-toml';
 import { zipSync } from 'fflate';
-import { clientConfig, clients, packageInfo, skillNames, skillRoots, type SkillName } from './install.js';
+import { clientConfig, clients, packageInfo, packageRoot, skillNames, skillRoots, type SkillName } from './install.js';
 
 export interface SetupOptions {
   client: string;
@@ -72,18 +72,6 @@ const own = (value: ObjectValue, name: string) => Object.prototype.hasOwnPropert
 const fields = (value: ObjectValue): Fields => Object.fromEntries(fieldNames.map(name => [name, own(value, name) ? hash(JSON.stringify(value[name])) : absent])) as Fields;
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 const sameSnapshot = (left: Snapshot, right: Snapshot) => left === null ? right === null : right !== null && left.bytes.equals(right.bytes);
-
-// Startup only advances stable releases. Unknown/prerelease versions are left
-// for explicit setup, and numeric comparison avoids 0.1.10 < 0.1.9 mistakes.
-function newerStableVersion(current: string, previous: string): boolean {
-  const stable = /^(0|[1-9]\d*)\.(0|[1-9]\d*)\.(0|[1-9]\d*)$/;
-  if (!stable.test(current) || !stable.test(previous)) return false;
-  const left = current.split('.').map(BigInt), right = previous.split('.').map(BigInt);
-  for (let index = 0; index < 3; index++) {
-    if (left[index] !== right[index]) return left[index] > right[index];
-  }
-  return false;
-}
 
 // JSONC deliberately builds null-prototype objects. Compare values, while keeping
 // TOML date/time instances intact so their distinct types remain significant.
@@ -184,13 +172,14 @@ function serverFrom(config: ObjectValue, key: string): ObjectValue | undefined {
   return servers.steercards;
 }
 
-function changedConfiguration(text: string, original: ObjectValue, generatedText: string, desired: ObjectValue, toml: boolean, previous?: Manifest): { text: string; blockHash?: string } {
+function changedConfiguration(text: string, original: ObjectValue, generatedText: string, desired: ObjectValue, toml: boolean, previous: Manifest | undefined, rawConfig: string): { text: string; blockHash?: string } {
   const key = toml ? 'mcp_servers' : 'mcpServers';
   const current = serverFrom(original, key);
   const currentFields = fields(current ?? {});
+  const fromRawConfig = current && !previous && isDeepStrictEqual(currentFields, fields(serverFrom(parseConfig(rawConfig, toml), key)!));
   if (previous) {
     if (!current || !isDeepStrictEqual(currentFields, previous.config.fields)) throw new Error('Managed steercards MCP fields were changed. Restore them from your setup version or move the configuration before retrying; no files were changed.');
-  } else if (current && !isDeepStrictEqual(currentFields, fields(desired))) {
+  } else if (current && !fromRawConfig && !isDeepStrictEqual(currentFields, fields(desired))) {
     throw new Error('An unmanaged steercards MCP configuration differs from this setup. Review and move its entry before retrying; no files were changed.');
   }
   let result: string;
@@ -208,9 +197,10 @@ function changedConfiguration(text: string, original: ObjectValue, generatedText
     } else {
       if (text.includes(startMarker) || text.includes(endMarker)) throw new Error('Unmanaged steercards setup markers already exist. Review and move the block before retrying.');
       if (current) {
-        const start = text.indexOf(generatedText);
-        if (start < 0 || text.indexOf(generatedText, start + generatedText.length) >= 0) throw new Error('Existing steercards TOML matches the server but has unmanaged formatting. Move its table or use the exact generated config before retrying setup.');
-        result = text.slice(0, start) + block + text.slice(start + generatedText.length);
+        const previousText = fromRawConfig ? rawConfig : generatedText;
+        const start = text.indexOf(previousText);
+        if (start < 0 || text.indexOf(previousText, start + previousText.length) >= 0) throw new Error('Existing steercards TOML matches the server but has unmanaged formatting. Move its table or use the exact generated config before retrying setup.');
+        result = text.slice(0, start) + block + text.slice(start + previousText.length);
       } else result = text + (text ? (text.endsWith('\n') ? '\n' : '\n\n') : '') + block;
     }
   } else {
@@ -277,24 +267,13 @@ async function atomicWrite(path: string, data: Buffer, mode: number, ensureDirec
   } finally { await rm(stage, { force: true }); }
 }
 
+/** @deprecated Reconnect only checks for updates. Use setup explicitly to install a release. */
+export async function refreshManagedSetup(_options: SetupOptions, _dependencies: SetupDependencies = {}): Promise<ManagedRefreshReport> {
+  return { status: 'skipped' };
+}
+
 /** Configure MCP and both matching skills together, preserving unrelated client data. */
 export async function setup(options: SetupOptions, dependencies: SetupDependencies = {}): Promise<SetupReport> {
-  return (await applySetup(options, dependencies, false))!;
-}
-
-/** Best-effort startup sync; never adopt an unmanaged install or touch credentials. */
-export async function refreshManagedSetup(options: SetupOptions, dependencies: SetupDependencies = {}): Promise<ManagedRefreshReport> {
-  try {
-    const report = await applySetup(options, { ...dependencies, afterPreflight: undefined }, true);
-    if (!report) return { status: 'skipped' };
-    return { status: report.status === 'updated' ? 'updated' : 'unchanged', ...(report.status === 'updated' && report.client === 'claude-desktop' ? { desktopSkillUploadRequired: true } : {}) };
-  } catch {
-    // Do not expose raw filesystem/configuration contents in the MCP stderr.
-    return { status: 'blocked' };
-  }
-}
-
-async function applySetup(options: SetupOptions, dependencies: SetupDependencies, startup: boolean): Promise<SetupReport | undefined> {
   if (!clients.includes(options.client as typeof clients[number])) throw new Error(`Unknown client. Choose ${clients.join(', ')}.`);
   const client = options.client.startsWith('codex') ? 'codex' : options.client;
   const cwd = await canonicalBase(options.cwd ?? process.cwd());
@@ -331,7 +310,6 @@ async function applySetup(options: SetupOptions, dependencies: SetupDependencies
   await noSymlink(lockPath);
   const manifestBefore = await remember(paths.manifest);
   const previous = manifestBefore ? readManifest(manifestBefore.bytes, client, expectedPaths) : undefined;
-  if (startup && (!previous || previous.options.local || options.local || !newerStableVersion(version, previous.version))) return undefined;
   if (previous && Object.keys(previous.skills).some(name => !managedNames.includes(name as SkillName))) throw new Error('Setup sources omit a previously managed skill. No files were changed.');
   const effective = {
     cwd,
@@ -340,17 +318,21 @@ async function applySetup(options: SetupOptions, dependencies: SetupDependencies
     ...((options.url ?? previous?.options.url) !== undefined ? { url: options.url ?? previous?.options.url } : {}),
     ...((options.envFile ?? previous?.options.envFile) !== undefined ? { envFile: resolve(cwd, (options.envFile ?? previous?.options.envFile)!) } : {}),
   };
-  if (startup && ((options.mode ?? 'compact') !== previous!.options.mode || options.url !== previous!.options.url || (options.envFile === undefined ? undefined : resolve(cwd, options.envFile)) !== previous!.options.envFile)) throw new Error('Startup arguments do not match the managed installation.');
-  const generatedText = clientConfig(client, effective);
+  if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Setup requires an exact stable package version.');
+  const runtimePath = effective.local ? undefined : join(cwd, '.steercards', 'runtime', client, version, 'cli.mjs');
+  const generatedText = clientConfig(client, { ...effective, runtimePath });
   const desired = serverFrom(parseConfig(generatedText, toml), toml ? 'mcp_servers' : 'mcpServers')!;
   const configBefore = await remember(configPath);
   const configText = configBefore?.bytes.toString('utf8') ?? (toml ? '' : '{}\n');
   const original = parseConfig(configText, toml);
-  // Only the @latest command created by setup opts in. In particular, a raw
-  // serve invocation cannot migrate a legacy pinned command by finding a manifest.
-  if (startup && !isDeepStrictEqual(fields(serverFrom(original, toml ? 'mcp_servers' : 'mcpServers') ?? {}), fields(desired))) throw new Error('Startup command does not match the managed automatic-update command.');
-  const configAfter = changedConfiguration(configText, original, generatedText, desired, toml, previous);
+  const configAfter = changedConfiguration(configText, original, generatedText, desired, toml, previous, clientConfig(client, effective));
   const plan = new Map<string, Buffer | null>();
+  if (runtimePath) {
+    const bundle = await readFile(join(packageRoot, 'dist', 'pinned-runtime.mjs'));
+    const existing = await remember(runtimePath);
+    if (existing && !existing.bytes.equals(bundle)) throw new Error('The existing pinned runtime differs from this release. Review it before retrying; no files were changed.');
+    plan.set(runtimePath, bundle);
+  }
   plan.set(configPath, Buffer.from(configAfter.text));
   const skills: Manifest['skills'] = {};
   // Validate every bundle and destination before creating any files or redeeming
@@ -398,7 +380,6 @@ async function applySetup(options: SetupOptions, dependencies: SetupDependencies
   for (const [path, bytes] of plan) {
     const before = await remember(path);
     if (bytes === null ? before === null : before?.bytes.equals(bytes)) plan.delete(path);
-    else if (startup && before && (before.mode & 0o200) === 0) throw new Error('A managed startup destination is read-only.');
   }
   const actions = [...plan].map(([path, bytes]) => `${bytes === null ? 'remove' : baselines.get(path) ? 'update' : 'create'} ${path}`);
   const nextSteps = client === 'claude-desktop'
@@ -433,7 +414,6 @@ async function applySetup(options: SetupOptions, dependencies: SetupDependencies
     for (const [path, before] of baselines) {
       const now = await snapshot(path);
       if (!sameSnapshot(before, now)) throw new Error('A setup destination changed during preflight. Retry after reviewing the client configuration and skill; no files were changed.');
-      if (startup && plan.has(path) && now && (now.mode & 0o200) === 0) throw new Error('A managed startup destination became read-only.');
     }
     for (const name of managedNames) if (skillPaths) await checkSkillTree(skillPaths[name]);
     if (dependencies.afterPreflight) {
@@ -456,7 +436,6 @@ async function applySetup(options: SetupOptions, dependencies: SetupDependencies
       await dependencies.beforeWrite?.(path, index++);
       const now = await snapshot(path);
       if (!sameSnapshot(baselines.get(path)!, now)) throw new Error('A setup destination changed before writing. Retry after reviewing the client configuration and skill.');
-      if (startup && now && (now.mode & 0o200) === 0) throw new Error('A managed startup destination became read-only.');
       attempted.push(path);
       if (bytes === null) { await noSymlink(path); await rm(path); }
       else await atomicWrite(path, bytes, baselines.get(path)?.mode ?? 0o600, ensureDirectory);

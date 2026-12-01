@@ -79,36 +79,23 @@ node -- /absolute/path/agent-tools/dist/cli.js doctor --cwd /absolute/path/proje
 
 워크플로우 초안과 실제 변경할 설정을 한 번에 확인받은 뒤 적용합니다. 기본 문서는 프로젝트의 `docs/steercards-workflow.md`이며 기존에 연결된 업무 방식 문서가 있으면 그것을 갱신합니다. `AGENTS.md`와 필요한 클라이언트 지침 진입점에는 같은 문서를 읽으라는 참조를 추가합니다. 선택한 프로젝트 에이전트 역할과 Steercards 프로필도 준비하되, 프로필 등록과 실제 에이전트 실행 준비는 각각 검증합니다. 지원하지 않거나 권한이 없는 설정은 수동·대기 항목으로 보고합니다.
 
-사용자 워크플로우, `AGENTS.md` 참조와 프로젝트 에이전트 설정은 **패키지 자동 갱신 대상이 아닙니다.** 패키지는 설치한 두 스킬 파일만 관리합니다. 병합·배포·DB 변경 권한을 다른 프로젝트에서 복사하지 않으며, 첫 개발 작업이나 백그라운드 실행은 별도로 사용자가 선택해야 합니다.
+사용자 워크플로우, `AGENTS.md` 참조와 프로젝트 에이전트 설정은 **설치 후 사용자가 관리합니다.** 패키지는 설치한 두 스킬 파일만 관리합니다. 병합·배포·DB 변경 권한을 다른 프로젝트에서 복사하지 않으며, 첫 개발 작업이나 백그라운드 실행은 별도로 사용자가 선택해야 합니다.
 
 ## npm 설치와 업데이트
 
-처음 설치하거나 이전 버전 고정 설치를 자동 갱신 방식으로 전환할 때 실행합니다.
+최초 설치와 업데이트는 원하는 버전의 설치기를 직접 실행합니다. 아래 예시는 Codex 앱과 0.3.4입니다.
 
 ```sh
-npx -y -- @steercards/agent-tools@latest setup --client codex-app --cwd /absolute/path/project
+npx -y -- @steercards/agent-tools@0.3.4 setup --client codex-app --cwd .
 ```
 
-최초 설치는 실행한 패키지의 MCP 설정과 Skill을 함께 적용합니다. npm 기반 MCP 명령은 `npx -y -- @steercards/agent-tools@latest serve --client <클라이언트> ...`를 사용합니다. 다음 MCP 프로세스 시작 때 npm의 `latest` 태그와 캐시 정책에 따라 패키지를 선택하며, 이미 실행 중인 프로세스를 교체하지 않습니다. 네트워크·캐시 상태에 따라 반영 시점이 달라질 수 있으므로 게시 즉시 모든 설치가 바뀐다는 의미는 아닙니다. [npm exec 캐시 안내](https://docs.npmjs.com/cli/commands/npm-exec/#a-note-on-caching)를 참고하세요.
+설치기는 릴리스의 실행 코드·의존성·가이드를 프로젝트의 `.steercards/runtime/<클라이언트>/<버전>/cli.mjs`에 함께 보관합니다. MCP 재연결 때 Node가 이 파일을 직접 실행하므로 npm 캐시를 비워도 같은 버전이 시작됩니다. Codex 앱과 CLI의 경로 이름은 모두 `codex`입니다.
 
-시작한 패키지가 설치 기록보다 새 안정 버전이면, 유효한 `.steercards/setup/` 관리 기록과 같은 클라이언트·프로젝트·실행 옵션의 npm 설정에 한해 관리된 Skill과 설정을 갱신합니다. 기존 해시·잠금·롤백 검사를 사용하며 사용자 수정·삭제·권한·잠금·경합 문제가 있으면 자동 덮어쓰기를 막고 stderr에 안내한 뒤 MCP 시작을 계속합니다. 더 새 버전의 관리 파일을 이전 프로세스가 되돌리지 않습니다. 자격증명 교환·변경이나 추가 연결 검사는 수행하지 않습니다. 앞단의 npx 다운로드 자체가 실패하면 패키지가 시작되지 않으므로 이 연결 유지 범위에 포함되지 않습니다.
+MCP는 연결 시점과 연결 중 24시간마다 npm의 공개 버전 정보를 조회합니다. 새 안정 버전이 있으면 현재 버전, 새 버전, 해당 버전의 설치 명령을 MCP 클라이언트에 전달합니다. 알림을 받은 뒤에도 현재 런타임과 스킬을 계속 사용합니다. 업데이트하려면 안내된 명령을 프로젝트에서 실행하고 MCP를 재연결하세요. 이전 대화에 읽힌 스킬은 새로고침이나 새 세션에서 반영됩니다. Claude Desktop은 업데이트 후 스킬 ZIP 두 개를 다시 업로드하세요.
 
-기존 버전 고정 MCP 설정은 스스로 바뀔 수 없으므로 위 최신 `setup`을 **한 번** 실행하고 MCP를 재연결해야 합니다. 이후 관리 설치는 MCP 재시작으로 갱신하며, 이미 대화에 로드한 Skill은 다음 세션이나 클라이언트 새로고침 후 반영됩니다. 수동 `config` 조각이나 개별 `skill install`만 사용한 미관리 설치는 시작할 때 새로 설치하거나 관리 대상으로 채택하지 않습니다. Claude Desktop의 관리 ZIP도 갱신하지만 앱에 올린 Skill을 교체할 수는 없으므로 새 ZIP 업로드는 수동입니다.
+기존 설정에 `@latest serve`가 있다면 **다음 재연결 전에** 위처럼 정확한 버전의 `setup`을 한 번 실행하세요. 전환 전에는 예전 실행기가 재연결할 때 npm에서 코드를 가져올 수 있습니다. 관리 설치는 기존 클라이언트, URL, env 파일, 모드와 키를 보존하고 사용자 편집 충돌을 보고합니다. 생략한 옵션은 설치 기록에서 가져옵니다.
 
-같은 버전·옵션의 `setup`은 변경 없이 성공합니다. 기존 설치에서는 생략한 실행 옵션(`--local`, `--mode`, `--url`, `--env-file`)을 설치 기록에서 유지합니다. `--local`은 npm 자동 갱신으로 전환하지 않습니다. 새 소스를 받은 뒤 `npm ci`, `npm run build`와 같은 `setup --local` 명령을 실행하세요.
-
-소스의 `--local` 설치를 npm 자동 갱신 방식으로 전환할 때는 `--npx`를 지정합니다. 이후 MCP 설정은 `@latest` npx 명령을 사용합니다.
-
-```sh
-npx -y -- @steercards/agent-tools@latest setup --client codex-app --cwd /absolute/path/project --npx
-```
-
-전역 CLI 설치와 `skill install --global`로 복사한 스킬은 수동으로 갱신합니다. 전역 CLI를 갱신하고 `setup`을 실행하면 해당 프로젝트에는 위 npm 자동 갱신 설정을 적용합니다.
-
-```sh
-npm install --global @steercards/agent-tools@latest
-steercards setup --client codex-app --cwd /absolute/path/project
-```
+`--local`은 소스 경로에서 직접 실행하는 방식입니다. 프로젝트에 npm 릴리스를 고정하려면 위 명령에 `--npx`를 추가하세요. 개별 스킬과 전역 CLI 설치는 수동으로 갱신합니다.
 
 이하 `steercards` 명령은 전역 설치를 기준으로 합니다. 소스 빌드 사용자는 `node -- /absolute/path/agent-tools/dist/cli.js`로 대체하면 됩니다.
 
@@ -128,7 +115,7 @@ steercards setup --client codex-app --cwd /absolute/path/project
 
 ```sh
 steercards doctor --cwd /absolute/path/project --env-file alternate.env
-npx -y -- @steercards/agent-tools@latest doctor --cwd /absolute/path/project --env-file alternate.env
+node -- /absolute/path/project/.steercards/runtime/codex/0.3.4/cli.mjs doctor --cwd /absolute/path/project --env-file alternate.env
 ```
 
 `npx`에서는 패키지 이름 앞의 `--`를 유지하세요. Node 22 일부 버전은 프로그램 뒤의 `--env-file`도 시작 전에 검사하므로 이 경계가 필요합니다. 직접 Node로 실행할 때도 위 예시처럼 스크립트 경로 앞에 `--`를 넣습니다. 설치된 `steercards`와 새로 생성한 MCP 설정은 이 경계를 포함합니다. 기존 MCP 설정은 업데이트 후 `setup`을 다시 실행해 갱신하세요. Windows에서는 Node 22·24에 포함된 npm의 CMD·PowerShell shim을 사용합니다.
@@ -200,7 +187,7 @@ steercards serve --cwd /absolute/path/project --mode full
 
 claim이 관리하는 카드에서는 상태 쓰기에 현재 `claimFence`를 전달하고 claim을 반납·이전하기 전에 유효한 fence로 정리합니다. 소유권을 잃은 뒤에는 쓰기를 중단하고 다른 담당자의 배지를 지우지 않습니다. 배지는 카드 업무 상태·claim lease·run heartbeat와 별개이며 이를 자동으로 변경하거나 갱신하지 않습니다. 입력은 항상 현재 원격 스키마로 확인합니다.
 
-이 기본 흐름은 MCP 초기 instructions, compact 호출 도구 설명과 배포 Skill 첫 부분에 포함됩니다. 이전 Skill을 쓰거나 초기 instructions를 표시하지 않는 호스트에서도 최신 MCP의 호출 도구 설명으로 확인할 수 있습니다. 이전 설치는 최신 `setup`을 한 번 실행한 뒤 위 [자동 갱신 흐름](#npm-설치와-업데이트)을 따릅니다. 사용자가 수정했거나 관리 기록 없이 내용이 다른 Skill은 보존하고 충돌 내용을 검토해 수동 병합합니다. `skill install` 단독 명령은 내용이 다른 기존 Skill을 덮어쓰지 않습니다. Claude Desktop에 업로드한 Skill은 새 ZIP을 다시 업로드합니다.
+이 기본 흐름은 MCP 초기 instructions, compact 호출 도구 설명과 배포 Skill 첫 부분에 포함됩니다. 이전 Skill을 쓰거나 초기 instructions를 표시하지 않는 호스트에서도 최신 MCP의 호출 도구 설명으로 확인할 수 있습니다. 이전 설치는 원하는 버전의 `setup`을 한 번 실행한 뒤 위 [수동 업데이트 절차](#npm-설치와-업데이트)을 따릅니다. 사용자가 수정했거나 관리 기록 없이 내용이 다른 Skill은 보존하고 충돌 내용을 검토해 수동 병합합니다. `skill install` 단독 명령은 내용이 다른 기존 Skill을 덮어쓰지 않습니다. Claude Desktop에 업로드한 Skill은 새 ZIP을 다시 업로드합니다.
 
 ## CLI로 도구 사용
 

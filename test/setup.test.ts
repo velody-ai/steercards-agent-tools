@@ -1,6 +1,7 @@
 import { test } from 'node:test';
+import { createHash } from 'node:crypto';
 import assert from 'node:assert/strict';
-import { chmod, mkdtemp, mkdir, writeFile, readFile, rm, realpath, readdir, symlink, lstat } from 'node:fs/promises';
+import { mkdtemp, mkdir, writeFile, readFile, rm, realpath, readdir, symlink, lstat } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { parse as parseToml } from 'smol-toml';
@@ -44,7 +45,7 @@ for (const client of ['codex', 'claude-code', 'cursor']) {
     const { cwd, source } = await fixture(t);
     for (const name of ['claims-runs', 'collaboration']) await put(join(source, 'references', `${name}.md`), `Previous ${name}`);
     const installed = await setup({ client, cwd }, { source, version: '0.2.2' });
-    const config = await readFile(installed.paths.config), manifest = await readFile(installed.paths.manifest);
+    const manifest = await readFile(installed.paths.manifest);
     await writeFile(join(cwd, '.env'), 'STEERCARDS_AGENT_KEY=preserve-merged-skill-key\r\nOTHER=kept\r\n');
     const env = await readFile(join(cwd, '.env'));
     await put(join(installed.paths.skill!, 'user-notes.md'), 'Keep independent custom notes');
@@ -60,7 +61,7 @@ for (const client of ['codex', 'claude-code', 'cursor']) {
     assert.equal(JSON.parse(await readFile(installed.paths.manifest, 'utf8')).version, '0.2.3');
     assert.equal(await readFile(join(installed.paths.skill!, 'references', 'work.md'), 'utf8'), 'Remaining update');
     assert.equal(await readFile(join(installed.paths.skill!, 'user-notes.md'), 'utf8'), 'Keep independent custom notes');
-    assert.deepEqual(await readFile(installed.paths.config), config);
+    assert.ok((await readFile(installed.paths.config, 'utf8')).includes('0.2.3'));
     assert.deepEqual(await readFile(join(cwd, '.env')), env);
     assert.equal((await setup({ client, cwd }, { source, version: '0.2.3' })).status, 'unchanged');
   });
@@ -84,7 +85,7 @@ test('a mixed manual merge still blocks unique edits and missing managed files b
   assert.deepEqual(await tree(cwd), before);
   await writeFile(reference, 'Work v1');
   const config = await readFile(installed.paths.config, 'utf8');
-  await writeFile(installed.paths.config, config.replace('npx', 'custom-command'));
+  await writeFile(installed.paths.config, config.replace('serve', 'custom-command'));
   before = await tree(cwd);
   await assert.rejects(setup(options, { source, version: '0.2.3' }), /Managed steercards MCP fields/);
   assert.deepEqual(await tree(cwd), before);
@@ -102,36 +103,6 @@ test('a concurrent edit to an already-merged file is still detected by the setup
   assert.equal(await readFile(skill, 'utf8'), 'Concurrent user edit');
   assert.deepEqual(await readFile(installed.paths.manifest), manifest);
   assert.deepEqual(await readFile(installed.paths.config), config);
-});
-
-test('startup accepts matching manual merges but keeps same-version and downgrade guards', async t => {
-  const { cwd, source } = await fixture(t);
-  const options = { client: 'cursor', cwd };
-  const installed = await setup(options, { source, version: '0.2.2' });
-  await writeFile(join(source, 'SKILL.md'), 'Incoming skill');
-  await writeFile(join(installed.paths.skill!, 'SKILL.md'), 'Incoming skill');
-  const before = await tree(cwd);
-  assert.equal((await refreshManagedSetup(options, { source, version: '0.2.2' })).status, 'skipped');
-  assert.equal((await refreshManagedSetup(options, { source, version: '0.2.1' })).status, 'skipped');
-  assert.deepEqual(await tree(cwd), before);
-  assert.equal((await refreshManagedSetup(options, { source, version: '0.2.3' })).status, 'updated');
-  assert.equal(JSON.parse(await readFile(installed.paths.manifest, 'utf8')).version, '0.2.3');
-});
-
-test('a matching manual merge does not bypass read-only protection for the remaining startup update', async t => {
-  const { cwd, source } = await fixture(t);
-  const options = { client: 'cursor', cwd };
-  const installed = await setup(options, { source, version: '0.2.2' });
-  await writeFile(join(source, 'SKILL.md'), 'Incoming skill');
-  await writeFile(join(installed.paths.skill!, 'SKILL.md'), 'Incoming skill');
-  await writeFile(join(source, 'references', 'work.md'), 'Incoming reference');
-  const reference = join(installed.paths.skill!, 'references', 'work.md');
-  await chmod(reference, 0o444);
-  try {
-    const before = await tree(cwd);
-    assert.equal((await refreshManagedSetup(options, { source, version: '0.2.3' })).status, 'blocked');
-    assert.deepEqual(await tree(cwd), before);
-  } finally { await chmod(reference, 0o600); }
 });
 
 for (const client of ['codex', 'claude-code', 'cursor']) {
@@ -183,15 +154,16 @@ for (const client of ['codex', 'claude-code', 'cursor']) {
   });
 }
 
-test('npm setup uses latest and preserves saved nonsecret options during upgrade', async t => {
+test('npm setup pins the chosen runtime and preserves saved nonsecret options during upgrade', async t => {
   const { cwd, source } = await fixture(t);
   const first = await setup({ client: 'cursor', cwd, mode: 'full', url: 'https://steercards.app/api/mcp', envFile: 'keys.env' }, { source, version: '1.0.0' });
   let server = parseJsonc(await readFile(first.paths.config, 'utf8')).mcpServers.steercards;
-  assert.ok(server.args.includes('@steercards/agent-tools@latest'));
+  assert.equal(server.command, process.execPath);
+  assert.equal(server.args[1], join(cwd, '.steercards', 'runtime', 'cursor', '1.0.0', 'cli.mjs'));
   assert.equal(server.args[server.args.indexOf('--client') + 1], 'cursor');
   await setup({ client: 'cursor', cwd }, { source, version: '2.0.0' });
   server = parseJsonc(await readFile(first.paths.config, 'utf8')).mcpServers.steercards;
-  assert.ok(server.args.includes('@steercards/agent-tools@latest'));
+  assert.equal(server.args[1], join(cwd, '.steercards', 'runtime', 'cursor', '2.0.0', 'cli.mjs'));
   assert.equal(JSON.parse(await readFile(first.paths.manifest, 'utf8')).version, '2.0.0');
   assert.ok(server.args.includes('full'));
   assert.ok(server.args.includes('https://steercards.app/api/mcp'));
@@ -199,12 +171,35 @@ test('npm setup uses latest and preserves saved nonsecret options during upgrade
   assert.equal(server.type, 'stdio');
 });
 
+test('explicit setup migrates an owned latest launcher and rejects altered runtime bytes', async t => {
+  const { cwd, source } = await fixture(t);
+  const options = { client: 'cursor', cwd };
+  const old = await setup(options, { source, version: '0.3.3' });
+  const config = JSON.parse(await readFile(old.paths.config, 'utf8'));
+  const manifest = JSON.parse(await readFile(old.paths.manifest, 'utf8'));
+  const server = config.mcpServers.steercards;
+  server.command = 'npx';
+  server.args = ['-y', '--', '@steercards/agent-tools@latest', 'serve', '--client', 'cursor', '--cwd', cwd, '--mode', 'compact'];
+  for (const key of ['command', 'args']) manifest.config.fields[key] = createHash('sha256').update(JSON.stringify(server[key])).digest('hex');
+  await writeFile(old.paths.config, JSON.stringify(config));
+  await writeFile(old.paths.manifest, JSON.stringify(manifest));
+
+  const updated = await setup(options, { source, version: '0.3.4' });
+  const pinned = JSON.parse(await readFile(updated.paths.config, 'utf8')).mcpServers.steercards;
+  assert.equal(pinned.command, process.execPath);
+  assert.equal(pinned.args[1], join(cwd, '.steercards', 'runtime', 'cursor', '0.3.4', 'cli.mjs'));
+  await writeFile(pinned.args[1], 'local replacement');
+  const before = await tree(cwd);
+  await assert.rejects(setup(options, { source, version: '0.3.4' }), /pinned runtime differs/);
+  assert.deepEqual(await tree(cwd), before);
+});
+
 for (const client of ['codex', 'claude-code', 'cursor']) {
   test(`${client}: managed configuration and skill edits fail before any write`, async t => {
     const { cwd, source } = await fixture(t);
     const first = await setup({ client, cwd }, { source });
     const pristineConfig = await readFile(first.paths.config, 'utf8');
-    await writeFile(first.paths.config, pristineConfig.replace('npx', 'user-command'));
+    await writeFile(first.paths.config, pristineConfig.replace('serve', 'user-command'));
     let baseline = await tree(cwd);
     await assert.rejects(setup({ client, cwd }, { source, version: '2.0.0' }), /Managed steercards MCP fields/);
     assert.deepEqual(await tree(cwd), baseline);
@@ -363,8 +358,8 @@ test('rollback preserves an external edit made after a setup write', async t => 
   const config = join(cwd, '.mcp.json');
   await assert.rejects(setup({ client: 'claude-code', cwd }, {
     source,
-    beforeWrite: async (_path, index) => {
-      if (index === 1) {
+    beforeWrite: async path => {
+      if (path.endsWith('SKILL.md')) {
         await writeFile(config, '{"external edit":true}');
         throw new Error('injected failure after external edit');
       }
@@ -439,21 +434,19 @@ for (const client of ['codex', 'claude-code', 'cursor']) {
     assert.equal((await setup(options, { sources, version: '2.0.0' })).status, 'unchanged');
   });
 
-  test(`${client}: schema 1 setup and startup upgrades add onboarding without adopting user edits`, async t => {
-    for (const startup of [false, true]) {
-      const { cwd, source, sources } = await bundleFixture(t);
-      const options = { client, cwd };
-      const installed = await setup(options, { source, version: '1.0.0' });
-      await legacyManifest(installed.paths.manifest);
-      await writeFile(join(installed.paths.skill!, 'user-notes.md'), 'Keep notes');
-      const upgraded = startup ? await refreshManagedSetup(options, { sources, version: '2.0.0' }) : await setup(options, { sources, version: '2.0.0' });
-      assert.equal(upgraded.status, 'updated');
-      const manifest = JSON.parse(await readFile(installed.paths.manifest, 'utf8'));
-      assert.equal(manifest.schemaVersion, 2);
-      assert.deepEqual(Object.keys(manifest.skills), ['steercards', 'steercards-workflow']);
-      assert.match(await readFile(join(manifest.paths.skills['steercards-workflow'], 'SKILL.md'), 'utf8'), /Workflow v1/);
-      assert.equal(await readFile(join(installed.paths.skill!, 'user-notes.md'), 'utf8'), 'Keep notes');
-    }
+  test(`${client}: schema 1 setup upgrades add onboarding without adopting user edits`, async t => {
+    const { cwd, source, sources } = await bundleFixture(t);
+    const options = { client, cwd };
+    const installed = await setup(options, { source, version: '1.0.0' });
+    await legacyManifest(installed.paths.manifest);
+    await writeFile(join(installed.paths.skill!, 'user-notes.md'), 'Keep notes');
+    const upgraded = await setup(options, { sources, version: '2.0.0' });
+    assert.equal(upgraded.status, 'updated');
+    const manifest = JSON.parse(await readFile(installed.paths.manifest, 'utf8'));
+    assert.equal(manifest.schemaVersion, 2);
+    assert.deepEqual(Object.keys(manifest.skills), ['steercards', 'steercards-workflow']);
+    assert.match(await readFile(join(manifest.paths.skills['steercards-workflow'], 'SKILL.md'), 'utf8'), /Workflow v1/);
+    assert.equal(await readFile(join(installed.paths.skill!, 'user-notes.md'), 'utf8'), 'Keep notes');
   });
 }
 
@@ -470,7 +463,7 @@ test('both skills are checked before any managed write or credential hook', asyn
   assert.equal(writes, 0);
   assert.equal(credentialHooks, 0);
   assert.deepEqual(await tree(cwd), before);
-  assert.equal((await refreshManagedSetup(options, { sources, version: '2.0.0' })).status, 'blocked');
+  assert.equal((await refreshManagedSetup(options, { sources, version: '2.0.0' })).status, 'skipped');
   assert.deepEqual(await tree(cwd), before);
 });
 
@@ -544,7 +537,7 @@ test('workflow preflight races and symlinks do not consume credentials or overwr
 });
 
 for (const platform of ['darwin', 'win32'] as const) {
-  test(`Desktop ${platform}: schema 1 upgrades and startup manage two independent portable ZIPs`, async t => {
+  test(`Desktop ${platform}: explicit schema 1 upgrades manage two independent portable ZIPs`, async t => {
     const { cwd, home, source, sources, workflow } = await bundleFixture(t);
     const options: SetupOptions = { client: 'claude-desktop', cwd, home, platform, env: { APPDATA: join(home, 'appdata') } };
     const previous = await setup(options, { source, version: '1.0.0' });
@@ -560,7 +553,7 @@ for (const platform of ['darwin', 'win32'] as const) {
     assert.ok(installed.nextSteps.some(step => step.includes(workflowZip) && step.includes('separately')));
     assert.equal((await setup(options, { sources, version: '2.0.0' })).status, 'unchanged');
     await writeFile(join(workflow, 'SKILL.md'), 'Workflow v3');
-    assert.deepEqual(await refreshManagedSetup(options, { sources, version: '3.0.0' }), { status: 'updated', desktopSkillUploadRequired: true });
+    assert.equal((await setup(options, { sources, version: '3.0.0' })).status, 'updated');
     assert.equal(strFromU8(unzipSync(await readFile(workflowZip))['steercards-workflow/SKILL.md']), 'Workflow v3');
     await writeFile(workflowZip, 'User ZIP replacement');
     await writeFile(join(source, 'SKILL.md'), 'Steercards v4');

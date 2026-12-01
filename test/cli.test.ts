@@ -121,7 +121,7 @@ test('setup installs MCP and skill with one command, preserves dotenv, and rerun
   const switched = cli(['setup', '--client', 'codex', '--npx', '--cwd', cwd]);
   assert.equal(switched.status, 0, switched.stderr);
   assert.equal(JSON.parse(switched.stdout).status, 'updated');
-  assert.match(await readFile(report.paths.config, 'utf8'), /command = \"npx\"/);
+  assert.ok((await readFile(report.paths.config, 'utf8')).includes('cli.mjs'));
 });
 
 test('skill install and export select onboarding explicitly and reject unknown or misplaced selection', async t => {

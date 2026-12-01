@@ -5,9 +5,11 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { loadConfig } from './config.js';
 import { Runtime } from './runtime.js';
+import { checkForUpdate, legacyLauncherNotice } from './update-notice.js';
+import { pinnedRuntime } from './package.js';
 import { startServer } from './server.js';
 import { clientConfig, installSkill, exportSkill, packageInfo } from './install.js';
-import { refreshManagedSetup, setup } from './setup.js';
+import { setup } from './setup.js';
 import { setupWithCode } from './setup-with-code.js';
 
 const help = `Steercards agent tools ${packageInfo.version}
@@ -32,8 +34,9 @@ Clients: claude-code, codex, codex-app, codex-cli, cursor, claude-desktop.
 setup installs MCP configuration and both Steercards skills together.
 skill install/export defaults to steercards; use --skill steercards-workflow for onboarding.
 setup uses project scope (Desktop uses its user configuration and two project ZIPs).
-Npm MCP commands use @latest at the next process start and sync managed skills.
---npx explicitly switches an existing local setup to npm automatic updates.
+Npm setup pins this release in the project. Reconnect checks for available releases.
+Update only by running setup for the version you choose.
+--npx switches a source checkout installation to a pinned npm release.
 --dry-run previews setup without writing files. No key is needed for setup.
 --setup-code-stdin reads a one-use installation code, protects the project .env,
   installs MCP and both skills, then checks the connection. Existing keys are kept.
@@ -115,6 +118,7 @@ async function main() {
   if (command !== 'explore' && [values.workspace, values.cursor, values['max-chars'], values.board, values.status, values.archived, values['include-relations']].some(value => value !== undefined)) {
     throw new Error('--workspace, --cursor, --max-chars, --board, --status, --archived and --include-relations are only supported by explore.');
   }
+  if (pinnedRuntime && ['setup', 'config', 'skill'].includes(command)) throw new Error('Use the exact-version npm installer to configure or update this project.');
   if (command === 'setup') {
     if (name) throw new Error('Use setup --client CLIENT.');
     for (const option of ['json', 'file', 'stdin', 'limit', 'output', 'connect'] as const) {
@@ -216,11 +220,6 @@ async function main() {
     try { args = JSON.parse(source); } catch { throw new Error('Invalid JSON arguments.'); }
     if (args === null || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
   }
-  if (command === 'serve' && values.client) {
-    const refreshed = await refreshManagedSetup({ ...options, client: values.client, mode: values.mode, local: values.local });
-    if (refreshed.status === 'blocked') process.stderr.write(JSON.stringify({ type: 'steercards-update', status: 'blocked', message: 'Automatic update could not complete. Review the managed config, skill, permissions and setup lock, then rerun latest setup if needed. MCP startup will continue.' }) + '\n');
-    else if (refreshed.status === 'updated') process.stderr.write(JSON.stringify({ type: 'steercards-update', status: 'updated', version: packageInfo.version, ...(refreshed.desktopSkillUploadRequired ? { message: 'The skill ZIPs were updated. Upload both again in Claude Desktop skill settings.' } : {}) }) + '\n');
-  }
   const config = await loadConfig(options);
   secret = config.agentKey;
   if (command === 'doctor' && !values.connect) {
@@ -228,7 +227,11 @@ async function main() {
   }
   const runtime = new Runtime(config);
   if (command === 'serve') {
-    const server = await startServer(runtime, { mode: (values.mode ?? 'compact') as 'compact' | 'full' });
+    const client = values.local ? undefined : values.client;
+    const checkUpdates = client && pinnedRuntime ? () => checkForUpdate(client) : undefined;
+    const updateNotice = checkUpdates ? await checkUpdates() : client && legacyLauncherNotice(client);
+    if (updateNotice) process.stderr.write(updateNotice + '\n');
+    const server = await startServer(runtime, { mode: (values.mode ?? 'compact') as 'compact' | 'full', updateNotice, checkUpdates });
     let closing = false;
     const close = async () => { if (closing) return; closing = true; await server.close(); await runtime.close(); };
     process.once('SIGINT', () => { void close(); });
