@@ -271,7 +271,8 @@ test('compact and full local MCP modes expose their contract and preserve upstre
         : { name: 'read_card', arguments: { id: 17 } } }, CallToolResultSchema);
       assert.deepEqual(called, success);
       const resources = await client.listResources();
-      assert.equal(resources.resources.length, 11);
+      assert.equal(resources.resources.length, 12);
+      assert.ok(resources.resources.some(resource => resource.uri === "steercards://guide/code-mode"));
       const guide = await client.readResource({ uri: 'steercards://guide/overview' });
       assert.match(String(guide.contents[0].text), /Steercards/i);
       assert.ok(String(guide.contents[0].text).includes('clear_agent_status'), 'bundled overview must include the default card-work flow');

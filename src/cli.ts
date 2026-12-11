@@ -22,6 +22,8 @@ steercards card CARD_KEY [--workspace ID] [--board ID]
 steercards tools [query] [--limit 10]
 steercards describe NAME
 steercards call NAME [--json JSON | --file PATH | --stdin]
+steercards code --board ID [--write] < program.js
+  Use call(name, args) for repeated board operations. Return a JSON value.
 steercards explore --workspace ID COMMAND [--board ID] [--status VALUE ...]
   [--archived active|archived|all] [--include-relations] [--cursor TOKEN] [--max-chars N]
 steercards doctor [--connect]
@@ -66,13 +68,13 @@ function isFailure(result: unknown): boolean {
   }
   return false;
 }
-async function stdinText(): Promise<string> {
+async function stdinText(maxBytes = 7 * 1024 * 1024): Promise<string> {
   const chunks: Buffer[] = [];
   let size = 0;
   for await (const chunk of process.stdin) {
     const bytes = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
     size += bytes.length;
-    if (size > 7 * 1024 * 1024) throw new Error('JSON input exceeds 7 MiB.');
+    if (size > maxBytes) throw new Error(maxBytes === 16384 ? 'Program exceeds 16 KiB.' : 'JSON input exceeds 7 MiB.');
     chunks.push(bytes);
   }
   return Buffer.concat(chunks).toString('utf8');
@@ -95,7 +97,7 @@ async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Steercards agent tools require Node.js 22 or newer. Install a supported Node.js version, then rerun setup.');
   const { values, positionals } = parseArgs({ allowPositionals: true, strict: true, options: {
     'project-file': { type: 'boolean' }, cwd: { type: 'string' }, 'env-file': { type: 'string' }, url: { type: 'string' }, mode: { type: 'string' },
-    json: { type: 'string' }, file: { type: 'string' }, stdin: { type: 'boolean' },
+    write: { type: 'boolean' }, json: { type: 'string' }, file: { type: 'string' }, stdin: { type: 'boolean' },
     client: { type: 'string' }, global: { type: 'boolean' }, output: { type: 'string' }, skill: { type: 'string' },
     limit: { type: 'string' }, connect: { type: 'boolean' }, local: { type: 'boolean' },
     workspace: { type: 'string' }, cursor: { type: 'string' }, 'max-chars': { type: 'string' },
@@ -112,6 +114,13 @@ async function main() {
   const options = { preferProjectFile: values['project-file'], cwd: values.cwd, envFile: values['env-file'], url: values.url };
   if (extra.length) throw new Error('Unexpected extra arguments. Use --help.');
   if (values.skill !== undefined && command !== 'skill') throw new Error('--skill is only supported by skill install or skill export.');
+  if (values.write && command !== 'code') throw new Error('--write is only supported by code.');
+  if (command === 'code') {
+    if (name || !values.board || !/^[1-9]\d*$/.test(values.board) || !Number.isSafeInteger(Number(values.board))) throw new Error('Usage: steercards code --board ID [--write] < program.js');
+    for (const key of Object.keys(values)) {
+      if (!['board', 'write', 'project-file', 'cwd', 'env-file', 'url'].includes(key)) throw new Error('--' + key + ' is unsupported for code.');
+    }
+  }
   const readCommand = command === 'card' || command === 'search';
   if (readCommand) {
     if (!name?.trim()) throw new Error(command + ' requires a card key or search text.');
@@ -121,7 +130,7 @@ async function main() {
     if (values.board !== undefined && (!/^[1-9]\d*$/.test(values.board) || !Number.isSafeInteger(Number(values.board)))) throw new Error('--board must be a positive safe integer.');
     if (values.workspace !== undefined && (!/^[1-9]\d*$/.test(values.workspace) || !Number.isSafeInteger(Number(values.workspace)))) throw new Error('--workspace must be a positive safe integer.');
   }
-  if (command !== 'explore' && !readCommand && [values.workspace, values.cursor, values['max-chars'], values.board, values.status, values.archived, values['include-relations']].some(value => value !== undefined)) {
+  if (command !== 'explore' && command !== 'code' && !readCommand && [values.workspace, values.cursor, values['max-chars'], values.board, values.status, values.archived, values['include-relations']].some(value => value !== undefined)) {
     throw new Error('--workspace, --cursor, --max-chars, --board, --status, --archived and --include-relations are only supported by explore.');
   }
   if (pinnedRuntime && ['setup', 'config', 'skill'].includes(command)) throw new Error('Use the exact-version npm installer to configure or update this project.');
@@ -178,7 +187,7 @@ async function main() {
     }
     throw new Error('Use skill install or skill export.');
   }
-  if (!['search', 'card', 'serve', 'tools', 'describe', 'call', 'explore', 'doctor'].includes(command)) throw new Error('Unknown command. Use --help.');
+  if (!['code', 'search', 'card', 'serve', 'tools', 'describe', 'call', 'explore', 'doctor'].includes(command)) throw new Error('Unknown command. Use --help.');
   if (['serve', 'doctor'].includes(command) && name) throw new Error('Unexpected positional argument.');
   if (['describe', 'call'].includes(command) && !name) throw new Error(`${command} requires a tool name.`);
   if (values.mode && !['compact', 'full'].includes(values.mode)) throw new Error('Mode must be compact or full.');
@@ -226,6 +235,7 @@ async function main() {
     try { args = JSON.parse(source); } catch { throw new Error('Invalid JSON arguments.'); }
     if (args === null || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
   }
+  const program = command === 'code' ? await stdinText(16384) : undefined;
   const config = await loadConfig(options);
   secret = config.agentKey;
   if (command === 'doctor' && !values.connect) {
@@ -235,7 +245,8 @@ async function main() {
     const notice = await projectUpdateNotice(process.argv[1]);
     if (notice) process.stderr.write(notice + '\n');
   }
-  const runtime = new Runtime(config);
+  const signal = command === 'code' ? AbortSignal.timeout(8000) : undefined;
+  const runtime = new Runtime(config, { signal });
   if (command === 'serve') {
     const client = values.local ? undefined : values.client;
     const checkUpdates = client && pinnedRuntime ? () => checkForUpdate(client) : undefined;
@@ -249,6 +260,13 @@ async function main() {
     return;
   }
   try {
+    if (program !== undefined && signal) {
+      const { runCode } = await import('./code-mode.js');
+      const report = await runCode(program, runtime, Number(values.board), Boolean(values.write), signal);
+      output(report);
+      if (!report.ok) process.exitCode = 1;
+      return;
+    }
     if (command === 'search' || command === 'card') {
       if (values.limit !== undefined && limit > 50) throw new Error('--limit must be from 1 to 50 for search.');
       const result = await readCards(runtime, command, name!, values.workspace ? Number(values.workspace) : undefined, values.limit === undefined ? 20 : limit, values.board ? Number(values.board) : undefined);

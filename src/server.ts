@@ -14,7 +14,7 @@ export interface ServerOptions {
   checkUpdates?: () => Promise<string | undefined>;
 }
 
-const guideTopics = ['overview', 'discovery', 'exploration', 'cards', 'profiles', 'claims-runs', 'context', 'files', 'collaboration', 'card-work', 'setup'] as const;
+const guideTopics = ['overview', 'discovery', 'exploration', 'cards', 'profiles', 'claims-runs', 'context', 'files', 'collaboration', 'card-work', 'setup', 'code-mode'] as const;
 const guideUri = 'steercards://guide/';
 // Keep the work contract visible even in hosts that show tool descriptions but
 // omit initialize instructions or have an older installed Skill.
