@@ -94,7 +94,7 @@ let secret = process.env.STEERCARDS_AGENT_KEY;
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Steercards agent tools require Node.js 22 or newer. Install a supported Node.js version, then rerun setup.');
   const { values, positionals } = parseArgs({ allowPositionals: true, strict: true, options: {
-    cwd: { type: 'string' }, 'env-file': { type: 'string' }, url: { type: 'string' }, mode: { type: 'string' },
+    'project-file': { type: 'boolean' }, cwd: { type: 'string' }, 'env-file': { type: 'string' }, url: { type: 'string' }, mode: { type: 'string' },
     json: { type: 'string' }, file: { type: 'string' }, stdin: { type: 'boolean' },
     client: { type: 'string' }, global: { type: 'boolean' }, output: { type: 'string' }, skill: { type: 'string' },
     limit: { type: 'string' }, connect: { type: 'boolean' }, local: { type: 'boolean' },
@@ -109,14 +109,14 @@ async function main() {
   if (values.version) { process.stdout.write(packageInfo.version + '\n'); return; }
   if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
   const [command, name, ...extra] = positionals;
-  const options = { cwd: values.cwd, envFile: values['env-file'], url: values.url };
+  const options = { preferProjectFile: values['project-file'], cwd: values.cwd, envFile: values['env-file'], url: values.url };
   if (extra.length) throw new Error('Unexpected extra arguments. Use --help.');
   if (values.skill !== undefined && command !== 'skill') throw new Error('--skill is only supported by skill install or skill export.');
   const readCommand = command === 'card' || command === 'search';
   if (readCommand) {
     if (!name?.trim()) throw new Error(command + ' requires a card key or search text.');
     for (const key of Object.keys(values)) {
-      if (!['cwd', 'env-file', 'url', 'workspace', 'board', ...(command === 'search' ? ['limit'] : [])].includes(key)) throw new Error('--' + key + ' is unsupported for ' + command + '. Use explore for board-scoped or paginated searches.');
+      if (!['project-file', 'cwd', 'env-file', 'url', 'workspace', 'board', ...(command === 'search' ? ['limit'] : [])].includes(key)) throw new Error('--' + key + ' is unsupported for ' + command + '. Use explore for board-scoped or paginated searches.');
     }
     if (values.board !== undefined && (!/^[1-9]\d*$/.test(values.board) || !Number.isSafeInteger(Number(values.board)))) throw new Error('--board must be a positive safe integer.');
     if (values.workspace !== undefined && (!/^[1-9]\d*$/.test(values.workspace) || !Number.isSafeInteger(Number(values.workspace)))) throw new Error('--workspace must be a positive safe integer.');

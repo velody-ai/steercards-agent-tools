@@ -14,6 +14,8 @@ export interface Config {
 }
 
 export interface ConfigOptions {
+  /** A managed project launcher selects its configured file before inherited shell credentials. */
+  preferProjectFile?: boolean;
   cwd?: string;
   envFile?: string;
   url?: string;
@@ -58,11 +60,12 @@ export async function loadConfig(options: ConfigOptions = {}): Promise<Config> {
     }
   }
   const env = options.env ?? process.env;
-  const fromEnvironment = env.STEERCARDS_AGENT_KEY !== undefined;
+  const projectKey = options.preferProjectFile && file.STEERCARDS_AGENT_KEY !== undefined;
+  const fromEnvironment = !projectKey && env.STEERCARDS_AGENT_KEY !== undefined;
   const agentKey = fromEnvironment ? env.STEERCARDS_AGENT_KEY : file.STEERCARDS_AGENT_KEY;
   if (!agentKey || /\s/.test(agentKey)) {
     throw new ConfigError('Set STEERCARDS_AGENT_KEY to a nonempty Agent Key without whitespace.');
   }
-  const url = validateMcpUrl(options.url ?? env.STEERCARDS_MCP_URL ?? file.STEERCARDS_MCP_URL ?? DEFAULT_MCP_URL);
+  const url = validateMcpUrl(options.url ?? (projectKey ? file.STEERCARDS_MCP_URL ?? DEFAULT_MCP_URL : env.STEERCARDS_MCP_URL ?? file.STEERCARDS_MCP_URL ?? DEFAULT_MCP_URL));
   return { url, agentKey, cwd, envFile, keySource: fromEnvironment ? 'environment' : 'env-file' };
 }

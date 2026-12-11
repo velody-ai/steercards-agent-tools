@@ -408,7 +408,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   let launcherHash: string | undefined;
   if (cliOnly) {
     cliPath = join(cwd, '.steercards', 'cli', client + '.mjs');
-    const defaults = ['--cwd', cwd];
+    const defaults = ['--project-file', '--cwd', cwd];
     if (effective.url) defaults.push('--url', validateMcpUrl(effective.url));
     if (effective.envFile) defaults.push('--env-file', effective.envFile);
     const target = runtimePath ? '../runtime/' + client + '/' + version + '/cli.mjs' : pathToFileURL(join(packageRoot, 'dist', 'cli.js')).href;
