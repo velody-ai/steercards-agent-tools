@@ -24,22 +24,22 @@ steercards explore --workspace ID COMMAND [--board ID] [--status VALUE ...]
   [--archived active|archived|all] [--include-relations] [--cursor TOKEN] [--max-chars N]
 steercards doctor [--connect]
 steercards config CLIENT [--local] [--mode compact|full]
-steercards skill install --client CLIENT [--global] [--skill steercards|steercards-workflow]
-steercards skill export --output PATH.zip [--skill steercards|steercards-workflow]
+steercards skill install --client CLIENT [--global] [--skill steercards]
+steercards skill export --output PATH.zip [--skill steercards]
 
 Connection options: --cwd PATH --env-file PATH --url URL
 Default .env: exactly --cwd/.env (otherwise current directory).
 Environment: STEERCARDS_AGENT_KEY, optional STEERCARDS_MCP_URL.
 Clients: claude-code, codex, codex-app, codex-cli, cursor, claude-desktop.
-setup installs MCP configuration and both Steercards skills together.
-skill install/export defaults to steercards; use --skill steercards-workflow for onboarding.
-setup uses project scope (Desktop uses its user configuration and two project ZIPs).
+setup installs MCP configuration and the Steercards skill.
+skill install/export defaults to steercards.
+setup uses project scope (Desktop uses its user configuration and a project ZIP).
 Npm setup pins this release in the project. Reconnect checks for available releases.
 Update only by running setup for the version you choose.
 --npx switches a source checkout installation to a pinned npm release.
 --dry-run previews setup without writing files. No key is needed for setup.
 --setup-code-stdin reads a one-use installation code, protects the project .env,
-  installs MCP and both skills, then checks the connection. Existing keys are kept.
+  installs MCP and the steercards skill, then checks the connection. Existing keys are kept.
 --replace-agent-key explicitly replaces the project .env Agent Key.
 --confirm-existing-key returns confirmation-required before writing when a key exists.
 --keep-agent-key requires the existing project key and never exchanges a code.

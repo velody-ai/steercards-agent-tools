@@ -37,7 +37,7 @@ export interface ManagedRefreshReport {
 
 /** Internal dependency injection for isolated upgrade, race, and failure tests. */
 export interface SetupDependencies {
-  /** Legacy single-skill fixture. Production setup always installs both bundled skills. */
+  /** Legacy single-skill fixture. Production setup installs the bundled skill. */
   source?: string;
   /** Complete bundle override for isolated multi-skill tests. */
   sources?: Partial<Record<SkillName, string>>;
@@ -51,6 +51,8 @@ export interface SetupDependencies {
 type ObjectValue = Record<string, unknown>;
 type Snapshot = { bytes: Buffer; mode: number } | null;
 type Fields = Record<'command' | 'args' | 'type', string>;
+const retiredSkill = 'steercards-workflow';
+type RecordedSkill = SkillName | typeof retiredSkill;
 interface Manifest {
   schemaVersion: 2;
   client: string;
@@ -58,7 +60,7 @@ interface Manifest {
   options: { cwd: string; local: boolean; mode: string; url?: string; envFile?: string };
   paths: SetupReport['paths'];
   config: { format: 'toml' | 'jsonc'; fields: Fields; blockHash?: string };
-  skills: Partial<Record<SkillName, SkillOwnership>>;
+  skills: Partial<Record<RecordedSkill, SkillOwnership>>;
 }
 interface SkillOwnership { files: Record<string, string>; zipHash?: string }
 
@@ -224,6 +226,11 @@ function changedConfiguration(text: string, original: ObjectValue, generatedText
   return { text: result, blockHash };
 }
 
+function retiredPath(paths: SetupReport['paths']): string {
+  if (paths.skill) return join(dirname(paths.skill), retiredSkill);
+  return join(dirname(paths.skillZip!), `${retiredSkill}-skill.zip`);
+}
+
 function readManifest(bytes: Buffer, client: string, paths: SetupReport['paths']): Manifest {
   let value: ObjectValue;
   try { value = JSON.parse(bytes.toString('utf8')) as ObjectValue; }
@@ -245,10 +252,13 @@ function readManifest(bytes: Buffer, client: string, paths: SetupReport['paths']
     const recorded = client === 'claude-desktop' ? recordedZips : recordedPaths;
     const expected = client === 'claude-desktop' ? expectedZips : expectedPaths;
     if (!object(recorded) || (client === 'claude-desktop' ? recordedPaths : recordedZips) !== undefined || !isDeepStrictEqual(Object.keys(recorded).sort(), Object.keys(ownership).sort())) throw invalid();
-    for (const [name, path] of Object.entries(recorded)) if (!skillNames.includes(name as SkillName) || path !== expected?.[name as SkillName]) throw invalid();
+    for (const [name, path] of Object.entries(recorded)) {
+      const destination = name === retiredSkill ? retiredPath(paths) : expected?.[name as SkillName];
+      if (typeof destination !== 'string' || path !== destination) throw invalid();
+    }
   }
   for (const [name, skill] of Object.entries(ownership)) {
-    if (!skillNames.includes(name as SkillName) || !object(skill) || !object(skill.files) || !own(skill.files, 'SKILL.md') || (client === 'claude-desktop' && typeof skill.zipHash !== 'string')) throw new Error('Setup manifest has invalid skill ownership.');
+    if ((name !== retiredSkill && !skillNames.includes(name as SkillName)) || !object(skill) || !object(skill.files) || !own(skill.files, 'SKILL.md') || (client === 'claude-desktop' && typeof skill.zipHash !== 'string')) throw new Error('Setup manifest has invalid skill ownership.');
     for (const [path, digest] of Object.entries(skill.files)) {
       if (!path || isAbsolute(path) || path.includes('\\') || path.split('/').some(part => !part || part === '.' || part === '..') || typeof digest !== 'string') throw new Error('Setup manifest has invalid skill ownership.');
     }
@@ -272,7 +282,7 @@ export async function refreshManagedSetup(_options: SetupOptions, _dependencies:
   return { status: 'skipped' };
 }
 
-/** Configure MCP and both matching skills together, preserving unrelated client data. */
+/** Configure MCP and the matching skill, preserving unrelated client data. */
 export async function setup(options: SetupOptions, dependencies: SetupDependencies = {}): Promise<SetupReport> {
   if (!clients.includes(options.client as typeof clients[number])) throw new Error(`Unknown client. Choose ${clients.join(', ')}.`);
   const client = options.client.startsWith('codex') ? 'codex' : options.client;
@@ -310,7 +320,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   await noSymlink(lockPath);
   const manifestBefore = await remember(paths.manifest);
   const previous = manifestBefore ? readManifest(manifestBefore.bytes, client, expectedPaths) : undefined;
-  if (previous && Object.keys(previous.skills).some(name => !managedNames.includes(name as SkillName))) throw new Error('Setup sources omit a previously managed skill. No files were changed.');
+  if (previous && Object.keys(previous.skills).some(name => name !== retiredSkill && !managedNames.includes(name as SkillName))) throw new Error('Setup sources omit a previously managed skill. No files were changed.');
   const effective = {
     cwd,
     local: options.local ?? previous?.options.local ?? false,
@@ -327,6 +337,26 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   const original = parseConfig(configText, toml);
   const configAfter = changedConfiguration(configText, original, generatedText, desired, toml, previous, clientConfig(client, effective));
   const plan = new Map<string, Buffer | null>();
+  const retired = previous?.skills[retiredSkill];
+  let retainedWorkflow: string | undefined;
+  if (retired) {
+    const root = retiredPath(paths);
+    const ownedFiles = skillPath
+      ? Object.entries(retired.files).map(([name, digest]) => [join(root, name), digest] as const)
+      : [[root, retired.zipHash!] as const];
+    const removals: string[] = [];
+    for (const [path, digest] of ownedFiles) {
+      const before = await remember(path);
+      if (!before) continue;
+      if (hash(before.bytes) !== digest) {
+        retainedWorkflow = root;
+        break;
+      }
+      removals.push(path);
+    }
+    // Keep a customized skill intact, including its original references.
+    if (!retainedWorkflow) for (const path of removals) plan.set(path, null);
+  }
   if (runtimePath) {
     const bundle = await readFile(join(packageRoot, 'dist', 'pinned-runtime.mjs'));
     const existing = await remember(runtimePath);
@@ -336,7 +366,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   plan.set(configPath, Buffer.from(configAfter.text));
   const skills: Manifest['skills'] = {};
   // Validate every bundle and destination before creating any files or redeeming
-  // a one-use setup code. Both skills participate in the same rollback plan.
+  // a one-use setup code.
   for (const skillName of managedNames) {
     const files = await sourceFiles(await canonicalBase(sources[skillName]!));
     if (!files['SKILL.md']) throw new Error(`Skill source is missing SKILL.md: ${skillName}.`);
@@ -383,8 +413,10 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   }
   const actions = [...plan].map(([path, bytes]) => `${bytes === null ? 'remove' : baselines.get(path) ? 'update' : 'create'} ${path}`);
   const nextSteps = client === 'claude-desktop'
-    ? [`Restart Claude Desktop to load the MCP server.`, `Upload ${managedNames.map(name => zipPaths![name]).join(' and ')} separately in Claude's skill settings. Repeat both uploads after a skill update.`, 'Set STEERCARDS_AGENT_KEY in the project .env or the referenced env file before using MCP.']
-    : ['Restart or reload your client to load the MCP server and both skills.', 'Set STEERCARDS_AGENT_KEY in the project .env or the referenced env file before using MCP.'];
+    ? [`Restart Claude Desktop to load the MCP server.`, `Upload ${zipPath} in Claude's skill settings. Repeat the upload after a skill update.`, 'Set STEERCARDS_AGENT_KEY in the project .env or the referenced env file before using MCP.']
+    : ['Restart or reload your client to load the MCP server and the Steercards skill.', 'Set STEERCARDS_AGENT_KEY in the project .env or the referenced env file before using MCP.'];
+  if (retainedWorkflow) nextSteps.push(`Review the customized workflow skill at ${retainedWorkflow}. Its files were preserved.`);
+  if (retired && zipPath) nextSteps.push('Remove the retired workflow skill from Claude Desktop if you previously uploaded it.');
   const report: SetupReport = { client, version, status: options.dryRun ? 'dry-run' : plan.size ? previous ? 'updated' : 'installed' : 'unchanged', paths, actions, nextSteps };
   if (options.dryRun) { await dependencies.afterPreflight?.({ cwd, envFile: effective.envFile, dryRun: true }); return report; }
   if (!plan.size && !dependencies.afterPreflight) return report;
