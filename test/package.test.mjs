@@ -103,7 +103,8 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
     assert.equal(JSON.parse(await readFile(installed.paths.manifest, 'utf8')).version, manifest.version);
     assert.deepEqual(await readFile(join(installed.paths.skill, 'references', 'cards.md')), await readFile(join(installedRoot, 'skills', 'steercards', 'references', 'cards.md')));
     assert.equal(await readFile(join(installed.paths.skill, 'user-notes.md'), 'utf8'), 'Preserve custom notes');
-    assert.equal(JSON.parse(await readFile(installed.paths.config)).mcpServers.steercards.args[1], join(upgradeProject, '.steercards', 'runtime', 'cursor', manifest.version, 'cli.mjs'));
+    assert.equal(JSON.parse(await readFile(installed.paths.config)).mcpServers.steercards, undefined);
+    assert.equal(report.cliPath, join(upgradeProject, '.steercards', 'cli', 'cursor.mjs'));
     assert.equal(await readFile(envPath, 'utf8'), envBytes);
     assert.equal(json(await run(bin, setupArgs, { cwd: consumer })).status, 'unchanged');
     await writeFile(join(installed.paths.skill, 'SKILL.md'), 'Unique user content');
@@ -407,36 +408,13 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
       const config = JSON.parse(await readFile(report.paths.config, 'utf8'));
       assert.equal(config.theme, 'preserved');
       assert.equal(config.mcpServers.other.command, 'other');
-      const server = config.mcpServers.steercards;
-      assert.match(await readFile(join(project, '.cursor', 'skills', 'steercards', 'references', 'exploration.md'), 'utf8'), /nextCursor/);
-      if (!local) {
-        assert.equal(server.command, process.execPath);
-        assert.match(await readFile(server.args[1], 'utf8'), /Third-party notices/);
-        assert.equal(server.args[1], join(project, '.steercards', 'runtime', 'cursor', manifest.version, 'cli.mjs'));
-        assert.equal(server.args[server.args.indexOf('--client') + 1], 'cursor');
-      }
-      const transport = new StdioClientTransport({ ...server, cwd: consumer, env: { ...env, npm_config_offline: 'true' }, stderr: 'pipe' });
-      const client = new Client({ name: 'package-regression', version: '1' });
-      let stderr = '';
-      transport.stderr?.on('data', chunk => { stderr += chunk; });
-      try {
-        await client.connect(transport, { timeout: 15000 });
-        assert.deepEqual(client.getServerVersion(), { name: manifest.name, version: manifest.version });
-        assert.ok(client.getInstructions()?.includes('set_agent_status'));
-        const tools = (await client.listTools()).tools;
-        assert.equal(tools.length, 4);
-        assert.ok(tools.find(tool => tool.name === 'steercards_call_tool')?.description?.includes('clear_agent_status'), 'packed runtime must expose the work flow without an installed Skill');
-        const installedSkill = await readFile(join(project, '.cursor', 'skills', 'steercards', 'SKILL.md'), 'utf8');
-        assert.ok(installedSkill.includes('clear_agent_status'), 'setup must install the new default work flow');
-        assert.deepEqual(Object.keys(report.paths.skills), ['steercards']);
-
-        const guide = await client.callTool({ name: 'steercards_get_guide', arguments: {} });
-        assert.equal(guide.isError, undefined);
-        assert.match(guide.content[0].text, /Steercards/);
-        assert.ok(guide.content[0].text.includes('clear_agent_status'));
-      } catch (error) {
-        throw new Error(`${local ? 'local' : 'npx'} MCP failed: ${stderr}`, { cause: error });
-      } finally { await client.close(); }
+      assert.equal(config.mcpServers.steercards, undefined);
+      assert.match(await readFile(join(report.paths.skill, 'references', 'exploration.md'), 'utf8'), /nextCursor/);
+      if (!local) assert.match(await readFile(join(project, '.steercards', 'runtime', 'cursor', manifest.version, 'cli.mjs'), 'utf8'), /Third-party notices/);
+      const doctor = json(await run(process.execPath, ['--', report.cliPath, 'doctor'], { cwd: consumer }));
+      assert.equal(doctor.keySource, 'env-file');
+      assert.equal(doctor.url, 'https://selected.example/api/mcp');
+      assert.match(await readFile(join(report.paths.skill, 'SKILL.md'), 'utf8'), /clear_agent_status/);
     }
     assert.equal(json(await run(bin, ['setup', '--client', 'cursor', '--cwd', project], { cwd: consumer })).status, 'unchanged');
   });
