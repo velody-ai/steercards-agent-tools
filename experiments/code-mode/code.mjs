@@ -10,7 +10,7 @@ for await (const chunk of process.stdin) {
   if (size > 16384) throw new Error('Program exceeds 16 KiB.');
   chunks.push(chunk);
 }
-const config = await loadConfig();
+const config = await loadConfig({ preferProjectFile: true });
 let runtime;
 try {
   const report = await evaluate(Buffer.concat(chunks).toString('utf8'), async (name, cardId, signal) => {

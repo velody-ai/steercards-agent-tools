@@ -9,7 +9,8 @@ test('reviewed parents match the ordinary read sequence', async () => {
   const baseline = board.cards.filter(c => c.propertyValues[1] === 2).map(c => card(c.id)).filter(c => c.childProgress.done < c.childProgress.total).map(({ key, url }) => ({ key, url }));
   const reads = [];
   const report = await evaluate(await readFile(new URL('review.js', import.meta.url), 'utf8'), async (name, id) => {
-    const data = name === 'board' ? { board } : { card: card(id) };
+    const { childProgress, ...detail } = card(id);
+    const data = name === 'board' ? { board } : { card: detail, childProgress };
     reads.push(Buffer.byteLength(JSON.stringify(data)));
     return data;
   });
