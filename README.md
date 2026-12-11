@@ -7,7 +7,7 @@ Access Steercards from a project shell with Node.js 22 or later. Use the Agent c
 Store `STEERCARDS_AGENT_KEY` in the project environment or its gitignored `.env`. From the project directory run:
 
 ```sh
-npx -y -- @steercards/agent-tools@0.4.0 setup --client codex --cwd .
+npx -y -- @steercards/agent-tools@0.5.0 setup --client codex --cwd .
 node -- .steercards/cli/codex.mjs doctor --connect
 node -- .steercards/cli/codex.mjs call list_workspaces
 ```

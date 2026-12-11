@@ -2,6 +2,17 @@
 
 Prefer the project CLI for a single operation, including a write. Use `code` when a later call needs a previous result or the same operation repeats across cards on one board. Use the project launcher and the user's board ID. The program runs synchronously in an isolated JavaScript runtime with the same server permissions and claim fences as `call`.
 
+To summarize several cards, pass their keys from the request and return only the fields needed. Each call runs in sequence over the same connection.
+
+```sh
+node -- .steercards/cli/codex.mjs code --board 186 <<'JS'
+return ['SC-1530', 'SC-1537'].map(key => {
+  const { card } = call('get_card', { card: key });
+  return { key: card.key, title: card.title, url: card.url };
+});
+JS
+```
+
 For example, when asked to add the same comment to two specific cards, supply their database IDs. Include the current fence on tools that require one.
 
 ```sh
