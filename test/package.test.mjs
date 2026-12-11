@@ -429,6 +429,7 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
     const code = `sc_install_${'C'.repeat(43)}`;
     const token = `sc_agent_${'T'.repeat(43)}`;
     let exchanges = 0, calls = 0;
+    const codeCalls = [];
     const server = createServer(async (req, res) => {
       let body = '';
       for await (const chunk of req) body += chunk;
@@ -446,7 +447,11 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
         assert.deepEqual(rpc.params.clientInfo, { name: manifest.name, version: manifest.version });
         result = { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } };
       }
-      else if (rpc.method === 'tools/list') result = { tools: [{ name: 'list_workspaces', inputSchema: { type: 'object' } }] };
+      else if (rpc.method === 'tools/list') result = { tools: ['list_workspaces', 'create_card', 'add_comment'].map(name => ({ name, inputSchema: { type: 'object' } })) };
+      else if (rpc.params.name === 'create_card' || rpc.params.name === 'add_comment') {
+        codeCalls.push(rpc.params);
+        result = { content: [], structuredContent: { ok: true, data: rpc.params.name === 'create_card' ? { card: { id: 72 } } : { comment: { id: 8 } } } };
+      }
       else { calls++; result = { content: [{ type: 'text', text: '{"ok":true}' }], structuredContent: { ok: true } }; }
       res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
     });
@@ -477,6 +482,17 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
       assert.ok(!first.stdout.includes(token) && !first.stderr.includes(token));
       assert.ok(!first.stdout.includes(code) && !first.stderr.includes(code));
       assert.equal(await readFile(join(newProject, '.env'), 'utf8'), `STEERCARDS_AGENT_KEY=${token}\n`);
+      const codeArgs = ['--', report.setup.cliPath, 'code', '--board', '19'];
+      const input = "const {card} = call('create_card', {title:'Example'}); return call('add_comment', {cardId:card.id,body:'Ready'}).comment.id;";
+      const denied = await run(process.execPath, codeArgs, { cwd: newProject, input });
+      assert.equal(denied.status, 1);
+      assert.deepEqual(codeCalls, []);
+      const sequence = json(await run(process.execPath, [...codeArgs, '--write'], { cwd: newProject, input }));
+      assert.equal(sequence.result, 8);
+      assert.deepEqual(codeCalls, [
+        { name: 'create_card', arguments: { boardId: 19, title: 'Example' } },
+        { name: 'add_comment', arguments: { boardId: 19, cardId: 72, body: 'Ready' } },
+      ]);
       const pendingResult = await run(bin, args, { cwd: newProject, input: code + '\n' });
       const pending = json(pendingResult);
       assert.equal(pending.ok, false);

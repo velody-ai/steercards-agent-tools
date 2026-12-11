@@ -26,6 +26,8 @@ node -- .steercards/cli/codex.mjs call set_card_property_value --file arguments.
 
 The project launcher selects its saved file key and endpoint before inherited shell settings. Without a file key it uses the environment. Substitute the workspace and card you intend to access. The CLI discovers the complete tool catalog with your key and forwards JSON arguments to the remote service. Commands print JSON and return a nonzero exit status for failures. Workspace search may reach its limit. Use `--board ID` to restrict search on supporting servers, or `explore` for cursor-based continuation.
 
+Use the ordinary CLI for individual reads and writes. Starting with 0.5.0, use `code --board ID` for repeated or dependent operations on one board. Add `--write` for mutations. One program reuses one connection and returns the data you select. See the [Code Mode guide](skills/steercards/references/code-mode.md).
+
 ## Upgrade an existing installation
 
 Preview the exact release with `setup --client CLIENT --cwd . --dry-run`, then rerun without the flag. Check `actions` and `nextSteps` for preserved user customizations. The installer reuses the existing project key and removes only verified managed MCP entries. Desktop settings can be shared between projects and require manual review. The previous server and JavaScript exports remain available for existing integrations. New shell-host installations use the CLI. See the [setup guide](skills/steercards/references/setup.md) and [release procedure](docs/releases.md).

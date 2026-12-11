@@ -17,6 +17,8 @@ Use the user's workspace ID and card key. Search and card reads print JSON. Repo
 
 When asked to **work on** a card, read its context and [card work](references/card-work.md). Check ownership, use `set_agent_status`, keep the card updated and finish with `clear_agent_status`. For claims and fences see [claims and runs](references/claims-runs.md). Use the board for requested operations and substantive implementation. Handle ordinary chat and quick edits directly.
 
+Use ordinary CLI commands by default. For repeated or dependent operations on one board, use [Code Mode](references/code-mode.md). Add `--write` when the requested sequence includes changes.
+
 For any other operation, use the same launcher with `tools "query"`, `describe NAME`, then `call NAME --stdin` with a JSON object. Check both tool and product errors. After an uncertain write, read the affected state before retrying. Server permissions apply to every command. See [cards](references/cards.md) for properties, relations and bulk `archive_cards`, [files](references/files.md) for artifacts, and [collaboration](references/collaboration.md) for comments and handoffs.
 
 For installation and key recovery use [setup](references/setup.md). Keep keys in the project environment and omit them from commands, output and commits.
