@@ -3,7 +3,7 @@ import { lstat, mkdir, readFile, readdir, realpath, rename, rm, rmdir, writeFile
 import { homedir } from 'node:os';
 import { basename, dirname, isAbsolute, join, resolve } from 'node:path';
 import { isDeepStrictEqual } from 'node:util';
-import { applyEdits, getNodeValue, modify, parseTree, type Node, type ParseError } from 'jsonc-parser';
+import { applyEdits, createScanner, getNodeValue, modify, parseTree, SyntaxKind, type Node, type ParseError } from 'jsonc-parser';
 import { parse as parseToml } from 'smol-toml';
 import { pathToFileURL } from 'node:url';
 import { validateMcpUrl } from './config.js';
@@ -249,7 +249,16 @@ function migrateConfig(text: string, toml: boolean, previous: Manifest | undefin
     if (hash(text.slice(start, after)) !== previous.config.blockHash) return;
     result = text.slice(0, start) + text.slice(after);
   } else {
-    result = applyEdits(text, modify(text, [key, 'steercards'], undefined, {}));
+    const edits = modify(text, [key, 'steercards'], undefined, {});
+    // The manifest hashes JSON values. Comments in bytes that would be removed
+    // may belong to the user, including notes attached to neighboring entries.
+    for (const edit of edits) {
+      const scanner = createScanner(text.slice(edit.offset, edit.offset + edit.length));
+      for (let token = scanner.scan(); token !== SyntaxKind.EOF; token = scanner.scan()) {
+        if (token === SyntaxKind.LineCommentTrivia || token === SyntaxKind.BlockCommentTrivia) return;
+      }
+    }
+    result = applyEdits(text, edits);
   }
   const rest = { ...(original[key] as ObjectValue) };
   delete rest.steercards;

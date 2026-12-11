@@ -45,3 +45,17 @@ test('customized MCP settings survive CLI migration', async t => {
   assert.equal(await readFile(paths.config, 'utf8'), edited);
   assert.ok(report.nextSteps.some(step => step.includes(paths.config)));
 });
+
+test('a comment inside the owned JSONC entry still belongs to the user', async t => {
+  const cwd = await realpath(await mkdtemp(join(tmpdir(), 'steercards-comment-')));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const options = { cwd, client: 'cursor' };
+  const { paths } = await setup(options, { version: '0.3.5' });
+  const old = await readFile(paths.config, 'utf8');
+  const edited = old.replace('"command":', '/* project-specific note */ "command":');
+  assert.notEqual(old, edited);
+  await writeFile(paths.config, edited);
+  const report = await setup({ ...options, cliOnly: true });
+  assert.equal(await readFile(paths.config, 'utf8'), edited);
+  assert.ok(report.nextSteps.some(step => step.includes(paths.config)));
+});
