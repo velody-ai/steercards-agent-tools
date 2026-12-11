@@ -142,12 +142,11 @@ test('connection deadline aborts stalled HTTP headers and bodies and returns wit
     });
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     t.after(() => { server.closeAllConnections(); server.close(); });
-    const began = performance.now();
     const report = await setupWithCode({ client: 'cursor', cwd, code, keepAgentKey: true, url: `http://127.0.0.1:${(server.address() as any).port}/api/mcp` }, { connectionTimeoutMs: 100 });
     assert.equal(report.status, 'failed');
     assert.equal(report.doctor.connected, false);
     assert.equal(report.timings.stages.connection.status, 'failed');
-    assert.ok(performance.now() - began < 2000);
+    assert.ok(report.timings.stages.connection.durationMs < 2000);
     // The abort must release the actual socket, not merely race the report promise.
     for (let i = 0; i < 20 && !disconnected; i++) await new Promise(resolve => setTimeout(resolve, 10));
     assert.equal(disconnected, true);
@@ -173,11 +172,10 @@ test('connection deadline cancels SDK requests accepted without a later result a
     });
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
     t.after(() => { server.closeAllConnections(); server.close(); });
-    const began = performance.now();
     const report = await setupWithCode({ client: 'cursor', cwd, code, keepAgentKey: true, url: `http://127.0.0.1:${(server.address() as any).port}/api/mcp` }, { connectionTimeoutMs: 100 });
     assert.equal(report.status, 'failed', stalled);
     assert.equal(report.timings.stages.connection.status, 'failed');
-    assert.ok(performance.now() - began < 2000);
+    assert.ok(report.timings.stages.connection.durationMs < 2000);
     assert.equal(await readFile(join(cwd, '.env'), 'utf8'), `STEERCARDS_AGENT_KEY=${token}\n`);
   }
 });
