@@ -1,6 +1,6 @@
 {
   "name": "@steercards/agent-tools",
-  "version": "0.3.5",
+  "version": "0.4.0",
   "description": "Progressive MCP discovery, CLI and agent skills for Steercards",
   "type": "module",
   "license": "MIT",

@@ -5,7 +5,8 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { loadConfig } from './config.js';
 import { Runtime } from './runtime.js';
-import { checkForUpdate, legacyLauncherNotice } from './update-notice.js';
+import { readCards } from './card-commands.js';
+import { projectUpdateNotice, checkForUpdate, legacyLauncherNotice } from './update-notice.js';
 import { pinnedRuntime } from './package.js';
 import { startServer } from './server.js';
 import { clientConfig, installSkill, exportSkill, packageInfo } from './install.js';
@@ -16,14 +17,14 @@ const help = `Steercards agent tools ${packageInfo.version}
 
 steercards setup [--client CLIENT] [--local | --npx] [--dry-run]
   [--setup-code-stdin] [--confirm-existing-key] [--keep-agent-key | --replace-agent-key]
-steercards serve [--mode compact|full] [--client CLIENT]
+steercards search QUERY [--workspace ID] [--board ID] [--limit 20]
+steercards card CARD_KEY [--workspace ID] [--board ID]
 steercards tools [query] [--limit 10]
 steercards describe NAME
 steercards call NAME [--json JSON | --file PATH | --stdin]
 steercards explore --workspace ID COMMAND [--board ID] [--status VALUE ...]
   [--archived active|archived|all] [--include-relations] [--cursor TOKEN] [--max-chars N]
 steercards doctor [--connect]
-steercards config CLIENT [--local] [--mode compact|full]
 steercards skill install --client CLIENT [--global] [--skill steercards]
 steercards skill export --output PATH.zip [--skill steercards]
 
@@ -31,23 +32,19 @@ Connection options: --cwd PATH --env-file PATH --url URL
 Default .env: exactly --cwd/.env (otherwise current directory).
 Environment: STEERCARDS_AGENT_KEY, optional STEERCARDS_MCP_URL.
 Clients: claude-code, codex, codex-app, codex-cli, cursor, claude-desktop.
-setup installs MCP configuration and the Steercards skill.
-skill install/export defaults to steercards.
-setup uses project scope (Desktop uses its user configuration and a project ZIP).
-Npm setup pins this release in the project. Reconnect checks for available releases.
-Update only by running setup for the version you choose.
---npx switches a source checkout installation to a pinned npm release.
---dry-run previews setup without writing files. No key is needed for setup.
---setup-code-stdin reads a one-use installation code, protects the project .env,
-  installs MCP and the steercards skill, then checks the connection. Existing keys are kept.
+setup installs the project CLI and skill. Use the cliPath returned by setup.
+Shell access and Node.js 22+ are required. CLI data commands print JSON.
+search uses workspace-wide title and body search. Results at the limit may be partial.
+For cursor continuation, use explore.
+--dry-run previews setup without writing files. No key is needed for plain setup.
+--setup-code-stdin protects the project .env and checks the authenticated connection.
 --replace-agent-key explicitly replaces the project .env Agent Key.
 --confirm-existing-key returns confirmation-required before writing when a key exists.
 --keep-agent-key requires the existing project key and never exchanges a code.
 Code setup emits safe progress JSONL to stderr and one final JSON report to stdout.
 confirmation-required exits 0 with ok:false; wait for the user's key choice.
-config only prints a snippet and never edits host settings.
 --local uses this installation's absolute Node/CLI paths (works before npm release).
-Claude Desktop: skill ZIP updates still require manual upload.
+Shell-less desktop chat cannot execute project CLI commands.
 Full tool responses are JSON; tool/product errors exit nonzero. Writes are never retried.
 explore forwards one quoted read-only virtual command to explore_cards, not a shell.
 Use search_cards for simple title/body finding; explore for expressions and line evidence.
@@ -97,7 +94,7 @@ let secret = process.env.STEERCARDS_AGENT_KEY;
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Steercards agent tools require Node.js 22 or newer. Install a supported Node.js version, then rerun setup.');
   const { values, positionals } = parseArgs({ allowPositionals: true, strict: true, options: {
-    cwd: { type: 'string' }, 'env-file': { type: 'string' }, url: { type: 'string' }, mode: { type: 'string' },
+    'project-file': { type: 'boolean' }, cwd: { type: 'string' }, 'env-file': { type: 'string' }, url: { type: 'string' }, mode: { type: 'string' },
     json: { type: 'string' }, file: { type: 'string' }, stdin: { type: 'boolean' },
     client: { type: 'string' }, global: { type: 'boolean' }, output: { type: 'string' }, skill: { type: 'string' },
     limit: { type: 'string' }, connect: { type: 'boolean' }, local: { type: 'boolean' },
@@ -112,10 +109,19 @@ async function main() {
   if (values.version) { process.stdout.write(packageInfo.version + '\n'); return; }
   if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
   const [command, name, ...extra] = positionals;
-  const options = { cwd: values.cwd, envFile: values['env-file'], url: values.url };
+  const options = { preferProjectFile: values['project-file'], cwd: values.cwd, envFile: values['env-file'], url: values.url };
   if (extra.length) throw new Error('Unexpected extra arguments. Use --help.');
   if (values.skill !== undefined && command !== 'skill') throw new Error('--skill is only supported by skill install or skill export.');
-  if (command !== 'explore' && [values.workspace, values.cursor, values['max-chars'], values.board, values.status, values.archived, values['include-relations']].some(value => value !== undefined)) {
+  const readCommand = command === 'card' || command === 'search';
+  if (readCommand) {
+    if (!name?.trim()) throw new Error(command + ' requires a card key or search text.');
+    for (const key of Object.keys(values)) {
+      if (!['project-file', 'cwd', 'env-file', 'url', 'workspace', 'board', ...(command === 'search' ? ['limit'] : [])].includes(key)) throw new Error('--' + key + ' is unsupported for ' + command + '. Use explore for board-scoped or paginated searches.');
+    }
+    if (values.board !== undefined && (!/^[1-9]\d*$/.test(values.board) || !Number.isSafeInteger(Number(values.board)))) throw new Error('--board must be a positive safe integer.');
+    if (values.workspace !== undefined && (!/^[1-9]\d*$/.test(values.workspace) || !Number.isSafeInteger(Number(values.workspace)))) throw new Error('--workspace must be a positive safe integer.');
+  }
+  if (command !== 'explore' && !readCommand && [values.workspace, values.cursor, values['max-chars'], values.board, values.status, values.archived, values['include-relations']].some(value => value !== undefined)) {
     throw new Error('--workspace, --cursor, --max-chars, --board, --status, --archived and --include-relations are only supported by explore.');
   }
   if (pinnedRuntime && ['setup', 'config', 'skill'].includes(command)) throw new Error('Use the exact-version npm installer to configure or update this project.');
@@ -142,7 +148,7 @@ async function main() {
       } finally { prompt.close(); }
       if (!client) throw new Error('No client selected. Nothing was installed.');
     }
-    const setupOptions = { ...options, client, local: values.npx ? false : values.local, mode: values.mode, dryRun: values['dry-run'] };
+    const setupOptions = { ...options, cliOnly: true, client, local: values.npx ? false : values.local, mode: values.mode, dryRun: values['dry-run'] };
     if (values['setup-code-stdin']) {
       const code = await installationCode();
       secret = code;
@@ -172,7 +178,7 @@ async function main() {
     }
     throw new Error('Use skill install or skill export.');
   }
-  if (!['serve', 'tools', 'describe', 'call', 'explore', 'doctor'].includes(command)) throw new Error('Unknown command. Use --help.');
+  if (!['search', 'card', 'serve', 'tools', 'describe', 'call', 'explore', 'doctor'].includes(command)) throw new Error('Unknown command. Use --help.');
   if (['serve', 'doctor'].includes(command) && name) throw new Error('Unexpected positional argument.');
   if (['describe', 'call'].includes(command) && !name) throw new Error(`${command} requires a tool name.`);
   if (values.mode && !['compact', 'full'].includes(values.mode)) throw new Error('Mode must be compact or full.');
@@ -225,6 +231,10 @@ async function main() {
   if (command === 'doctor' && !values.connect) {
     output({ ok: true, cwd: config.cwd, envFile: config.envFile, url: config.url, keySource: config.keySource, keyPresent: true, connected: false }); return;
   }
+  if (pinnedRuntime && command !== 'serve') {
+    const notice = await projectUpdateNotice(process.argv[1]);
+    if (notice) process.stderr.write(notice + '\n');
+  }
   const runtime = new Runtime(config);
   if (command === 'serve') {
     const client = values.local ? undefined : values.client;
@@ -239,6 +249,13 @@ async function main() {
     return;
   }
   try {
+    if (command === 'search' || command === 'card') {
+      if (values.limit !== undefined && limit > 50) throw new Error('--limit must be from 1 to 50 for search.');
+      const result = await readCards(runtime, command, name!, values.workspace ? Number(values.workspace) : undefined, values.limit === undefined ? 20 : limit, values.board ? Number(values.board) : undefined);
+      if (!result?.ok) process.exitCode = 1;
+      output(result ?? { ok: false, error: 'No product result.' });
+      return;
+    }
     if (command === 'tools') {
       output(name ? await runtime.searchTools(name, limit) : (await runtime.listTools()).map(tool => ({ name: tool.name, description: tool.description?.split('\n')[0] }))); return;
     }

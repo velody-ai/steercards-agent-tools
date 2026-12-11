@@ -76,3 +76,14 @@ test('URL validation requires HTTPS remotely, permits exact local loopback, and 
     });
   }
 });
+
+test('a managed project keeps its file key paired with the file endpoint in a populated host shell', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'steercards-project-auth-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(join(cwd, '.env'), 'STEERCARDS_AGENT_KEY=project-key\nSTEERCARDS_MCP_URL=https://project.example/api/mcp\n');
+  const env = { STEERCARDS_AGENT_KEY: 'shell-key', STEERCARDS_MCP_URL: 'https://shell.example/api/mcp' };
+  const config = await loadConfig({ cwd, env, preferProjectFile: true });
+  assert.equal(config.agentKey, 'project-key');
+  assert.equal(config.url, 'https://project.example/api/mcp');
+  assert.equal(config.keySource, 'env-file');
+});

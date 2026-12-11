@@ -32,9 +32,37 @@ export async function checkForUpdate(client: string, installed = packageInfo.ver
     if (!next) return;
     const index = next.findIndex((part, i) => part !== current[i]);
     if (index < 0 || next[index] < current[index]) return;
-    return `Steercards Agent Tools ${installed} is running. Version ${latest} is available. Tell the user once in their language. If they choose to update, run this command in the configured project directory:\n${setupCommand(client, latest)}\nThen reconnect MCP.`;
+    return `Steercards Agent Tools ${installed} is running. Version ${latest} is available. Tell the user once in their language. If they choose to update, run this command in the configured project directory:\n${setupCommand(client, latest)}`;
   } catch {
     // Registry availability is independent of the user's MCP connection.
     return;
   }
+}
+
+// An exclusive slot per project/client prevents concurrent CLI commands from
+// printing the same notice. Only the public registry is contacted.
+export async function projectUpdateNotice(launcher: string): Promise<string | undefined> {
+  const { basename, dirname, join } = await import('node:path');
+  const { readFile, open, stat, unlink, rename } = await import('node:fs/promises');
+  const dir = dirname(launcher);
+  const client = basename(launcher, '.mjs');
+  if (basename(dir) !== 'cli' || basename(dirname(dir)) !== '.steercards' || !clients.includes(client as Client)) return;
+  const cache = join(dir, '.' + client + '-update.json');
+  const lock = cache + '.' + Math.floor(Date.now() / 86_400_000) + '.lock';
+  let handle;
+  try {
+    const cached = await stat(cache).catch(() => undefined);
+    if (cached && Date.now() - cached.mtimeMs < 86_400_000) return;
+    handle = await open(lock, 'wx', 0o600);
+    let previous;
+    try { previous = JSON.parse(await readFile(cache, 'utf8')); } catch { /* First check. */ }
+    const notice = await checkForUpdate(client);
+    const last = notice ?? previous?.notice ?? null;
+    await handle.writeFile(JSON.stringify({ notice: last }));
+    await handle.close();
+    await rename(lock, cache);
+    handle = undefined;
+    if (notice !== previous?.notice) return notice;
+  } catch { /* Update metadata is optional. */ }
+  finally { if (handle) { await handle.close(); await unlink(lock).catch(() => {}); } }
 }

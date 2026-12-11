@@ -98,7 +98,7 @@ test('CLI rejects invalid exploration arguments before connecting', () => {
   }
 });
 
-test('setup installs MCP and skill with one command, preserves dotenv, and reruns unchanged', async t => {
+test('setup installs the CLI and skill with one command, preserves dotenv, and reruns unchanged', async t => {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'steercards-setup-cli-')));
   t.after(() => rm(cwd, { recursive: true, force: true }));
   const dotenv = 'STEERCARDS_AGENT_KEY=fixture-setup-must-not-read-or-print\n';
@@ -108,7 +108,7 @@ test('setup installs MCP and skill with one command, preserves dotenv, and rerun
   const report = JSON.parse(installed.stdout);
   assert.equal(report.status, 'installed');
   assert.ok(report.paths.config.endsWith('config.toml'));
-  assert.ok((await readFile(report.paths.config, 'utf8')).includes('mcp_servers.steercards'));
+  await assert.rejects(readFile(report.paths.config), { code: 'ENOENT' });
   assert.ok((await readFile(join(report.paths.skill, 'SKILL.md'), 'utf8')).includes('name: steercards'));
   assert.equal(report.paths.skills.steercards, report.paths.skill);
   assert.deepEqual(Object.keys(report.paths.skills), ['steercards']);
@@ -120,7 +120,7 @@ test('setup installs MCP and skill with one command, preserves dotenv, and rerun
   const switched = cli(['setup', '--client', 'codex', '--npx', '--cwd', cwd]);
   assert.equal(switched.status, 0, switched.stderr);
   assert.equal(JSON.parse(switched.stdout).status, 'updated');
-  assert.ok((await readFile(report.paths.config, 'utf8')).includes('cli.mjs'));
+  assert.ok((await readFile(report.cliPath, 'utf8')).includes('cli.mjs'));
 });
 
 test('skill install and export reject removed, unknown or misplaced selection', async t => {
