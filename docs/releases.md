@@ -2,6 +2,11 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.3.5 단일 스킬 설치
+
+- `setup`, 개별 설치, Desktop ZIP은 `steercards` 스킬 하나를 제공합니다.
+- 이전 설치의 워크플로우 스킬은 설치 기록과 파일 내용이 일치할 때 정리합니다. 편집한 스킬과 프로젝트 업무 문서는 보존합니다. Desktop에 이미 업로드한 워크플로우 스킬은 앱에서 수동으로 제거할 수 있습니다.
+
 ## 0.3.4 설치 버전 고정과 업데이트 알림
 
 - npm 관리 설치는 잠긴 의존성과 가이드가 포함된 실행 파일을 프로젝트에 저장합니다. MCP는 연결 때와 24시간마다 최신 안정 버전 메타데이터를 확인하고 업데이트 명령을 안내합니다.

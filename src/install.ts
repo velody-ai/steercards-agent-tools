@@ -7,9 +7,9 @@ import { packageRoot, packageInfo } from './package.js';
 
 export { packageRoot, packageInfo } from './package.js';
 export const skillRoot = join(packageRoot, 'skills', 'steercards');
-export const skillNames = ['steercards', 'steercards-workflow'] as const;
+export const skillNames = ['steercards'] as const;
 export type SkillName = typeof skillNames[number];
-export const skillRoots: Record<SkillName, string> = { steercards: skillRoot, 'steercards-workflow': join(packageRoot, 'skills', 'steercards-workflow') };
+export const skillRoots: Record<SkillName, string> = { steercards: skillRoot };
 
 export function selectedSkill(value = 'steercards'): SkillName {
   if (!skillNames.includes(value as SkillName)) throw new Error(`Unknown skill. Choose ${skillNames.join(', ')}.`);

@@ -5,7 +5,6 @@ import { mkdtemp, realpath, writeFile, readFile, readdir, rm } from 'node:fs/pro
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { unzipSync, strFromU8 } from 'fflate';
 const root = fileURLToPath(new URL('../', import.meta.url));
 function cli(args: string[], input?: string) {
   const env = { ...process.env };
@@ -112,7 +111,7 @@ test('setup installs MCP and skill with one command, preserves dotenv, and rerun
   assert.ok((await readFile(report.paths.config, 'utf8')).includes('mcp_servers.steercards'));
   assert.ok((await readFile(join(report.paths.skill, 'SKILL.md'), 'utf8')).includes('name: steercards'));
   assert.equal(report.paths.skills.steercards, report.paths.skill);
-  assert.match(await readFile(join(report.paths.skills['steercards-workflow'], 'SKILL.md'), 'utf8'), /name: steercards-workflow/);
+  assert.deepEqual(Object.keys(report.paths.skills), ['steercards']);
   assert.equal(await readFile(join(cwd, '.env'), 'utf8'), dotenv);
   assert.ok(!installed.stdout.includes('fixture-setup-must-not-read-or-print'));
   const again = cli(['setup', '--client', 'codex-cli', '--cwd', cwd]);
@@ -124,20 +123,12 @@ test('setup installs MCP and skill with one command, preserves dotenv, and rerun
   assert.ok((await readFile(report.paths.config, 'utf8')).includes('cli.mjs'));
 });
 
-test('skill install and export select onboarding explicitly and reject unknown or misplaced selection', async t => {
+test('skill install and export reject removed, unknown or misplaced selection', async t => {
   const cwd = await realpath(await mkdtemp(join(tmpdir(), 'steercards-workflow-cli-')));
   t.after(() => rm(cwd, { recursive: true, force: true }));
-  const installed = cli(['skill', 'install', '--client', 'cursor', '--skill', 'steercards-workflow', '--cwd', cwd]);
-  assert.equal(installed.status, 0, installed.stderr);
-  const path = JSON.parse(installed.stdout).path;
-  assert.equal(path, join(cwd, '.cursor', 'skills', 'steercards-workflow'));
-  assert.match(await readFile(join(path, 'SKILL.md'), 'utf8'), /name: steercards-workflow/);
-  const exported = cli(['skill', 'export', '--skill', 'steercards-workflow', '--output', 'workflow.zip', '--cwd', cwd]);
-  assert.equal(exported.status, 0, exported.stderr);
-  const entries = unzipSync(await readFile(JSON.parse(exported.stdout).path));
-  assert.match(strFromU8(entries['steercards-workflow/SKILL.md']), /name: steercards-workflow/);
-  assert.equal(entries['steercards/SKILL.md'], undefined);
   for (const args of [
+    ['skill', 'install', '--client', 'codex', '--skill', 'steercards-workflow'],
+    ['skill', 'export', '--output', 'invalid.zip', '--skill', 'steercards-workflow'],
     ['skill', 'install', '--client', 'codex', '--skill', '../escape'],
     ['skill', 'export', '--output', 'invalid.zip', '--skill', 'unknown'],
     ['setup', '--client', 'cursor', '--skill', 'steercards-workflow'],
