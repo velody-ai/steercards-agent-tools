@@ -29,7 +29,9 @@ test('bound turns flush on card changes and completion, deduplicate responses an
       const row=JSON.parse(readFileSync(0,'utf8'));appendFileSync('reports.jsonl',JSON.stringify(row)+'\\n');
       console.log(JSON.stringify({structuredContent:{ok:true}}));`);
     await emit(lifecycle('task_started',first),usage(first,'1',8,2),usage(first,'1',8,2));
-    run('bind','101','작업 A');
+    assert.throws(()=>run('bind','101','작업 A','other'));
+    run('bind','101','작업 A','planning');
+    assert.throws(()=>run('bind','101','작업 A','development'));
     assert.equal((await reports())[0].title,'테스트 대화');
     assert.equal((await reports())[0].input,8);
     run('flush');
@@ -40,11 +42,12 @@ test('bound turns flush on card changes and completion, deduplicate responses an
     await emit(usage(first,'3',1,2),lifecycle('task_complete',first));
     await until(async()=>(await reports()).some(r=>r.turnId===first && r.input===12 && r.output===5));
     await emit(lifecycle('task_started',second),usage(second,'4',5,1));
-    run('bind','102','작업 B');
+    run('bind','102','작업 B','development');
     await emit({type:'event_msg',payload:{type:'user_message',message:'카드 A 참고'}},usage(second,'5',0,0),lifecycle('task_complete',second));
     await until(async()=>(await reports()).some(r=>r.cardId===102 && r.revision===2));
     const all=await reports();
     assert.ok(all.every(r=>r.cardId===(r.turnId===first?101:102)));
+    assert.ok(all.every(r=>r.phase===(r.turnId===first?'planning':'development')));
     assert.equal(all.at(-1).input,5);
     assert.equal(all.at(-1).partial,false);
   } finally { await rm(root,{recursive:true,force:true}); }

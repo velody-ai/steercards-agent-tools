@@ -97,7 +97,7 @@ export async function readRecords(path, offset, visit) {
 }
 
 function report(job, snapshot) {
-  const request = {cardId:job.cardId,threadId:job.thread,turnId:job.turn,title:job.title,...snapshot};
+  const request = {cardId:job.cardId,threadId:job.thread,turnId:job.turn,title:job.title,phase:job.phase,...snapshot};
   const data = execFileSync(process.execPath,['--',resolve('.steercards/cli/codex.mjs'),'call','report_codex_card_usage','--stdin'],
     {input:JSON.stringify(request),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:20_000,maxBuffer:1024*1024});
   const response = JSON.parse(data);
@@ -105,7 +105,7 @@ function report(job, snapshot) {
 }
 
 async function run() {
-  const [action,arg,title] = process.argv.slice(2);
+  const [action,arg,title,phase] = process.argv.slice(2);
   const thread = process.env.CODEX_THREAD_ID;
   if (!thread || !uuid.test(thread)) throw Error('Run this command inside the assigned Codex conversation.');
   const dir = resolve('.steercards','usage',thread);
@@ -113,6 +113,8 @@ async function run() {
   const rollout = await findRollout(sessions,thread);
   if (action === 'bind') {
     const cardId = Number(arg);
+    if (phase !== undefined && !['planning','development','deployment'].includes(phase))
+      throw Error('Expected planning, development, or deployment.');
     if (!Number.isSafeInteger(cardId) || cardId <= 0 || !title?.trim() || title.length > 160) throw Error('bind CARD_ID "conversation title"');
     const finder = turnMeter(thread);
     await readRecords(rollout,0,r=>finder.observe(r));
@@ -120,13 +122,15 @@ async function run() {
     if (!uuid.test(turn)) throw Error('No active Codex turn.');
     await mkdir(dir,{recursive:true,mode:0o700});
     const path = join(dir,turn+'.json');
-    const job = {cardId,thread,turn,title:await conversationTitle(join(sessions,'..','session_index.jsonl'),thread,title.trim())};
+    let job = {cardId,thread,turn,phase,title:await conversationTitle(join(sessions,'..','session_index.jsonl'),thread,title.trim())};
     try {
       const file = await open(path,'wx',0o600);
       try { await file.writeFile(JSON.stringify(job)); } finally { await file.close(); }
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      if (JSON.parse(await readFile(path,'utf8')).cardId !== cardId) throw Error('This turn already belongs to another card.');
+      job = JSON.parse(await readFile(path,'utf8'));
+      if (job.cardId !== cardId) throw Error('This turn already belongs to another card.');
+      if (phase && job.phase !== phase) throw Error('This turn is already bound. Choose a phase on the next turn.');
     }
     // A failed first report leaves the turn bound. The watcher can replay it after a disconnect.
     const meter = turnMeter(thread,turn);
