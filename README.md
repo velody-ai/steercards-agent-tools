@@ -7,7 +7,7 @@ Access Steercards from a project shell with Node.js 22 or later. Use the Agent c
 Store `STEERCARDS_AGENT_KEY` in the project environment or its gitignored `.env`. From the project directory run:
 
 ```sh
-npx -y -- @steercards/agent-tools@0.5.0 setup --client codex --cwd .
+npx -y -- @steercards/agent-tools@0.6.0 setup --client codex --cwd .
 node -- .steercards/cli/codex.mjs doctor --connect
 node -- .steercards/cli/codex.mjs call list_workspaces
 ```
@@ -25,6 +25,8 @@ node -- .steercards/cli/codex.mjs call set_card_property_value --file arguments.
 ```
 
 The project launcher selects its saved file key and endpoint before inherited shell settings. Without a file key it uses the environment. Substitute the workspace and card you intend to access. The CLI discovers the complete tool catalog with your key and forwards JSON arguments to the remote service. Commands print JSON and return a nonzero exit status for failures. Workspace search may reach its limit. Use `--board ID` to restrict search on supporting servers, or `explore` for cursor-based continuation.
+
+When you assign a card to Codex, the installed skill binds that turn to the card. It reads local Codex usage records and shares the conversation title, thread and turn IDs, and input/output totals with the card's workspace. Changed totals are sent up to once per minute and on card changes or completion. The background reporter uses the project CLI directly, without an additional model request.
 
 Use the ordinary CLI for individual reads and writes. Starting with 0.5.0, use `code --board ID` for repeated or dependent operations on one board. Add `--write` for mutations. One program reuses one connection and returns the data you select. See the [Code Mode guide](skills/steercards/references/code-mode.md).
 
