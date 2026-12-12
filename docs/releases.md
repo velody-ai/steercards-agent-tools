@@ -2,6 +2,12 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.7.0 Codex 작업별 토큰 사용량
+
+- Codex가 카드 작업에 맥락에 맞는 이름을 붙입니다. 같은 이름의 작업은 여러 요청과 대화에 걸쳐 합산됩니다.
+- 한 요청에서 작업이 전환되면 수집기가 로컬에 전환 지점을 기록합니다. 다음 사용량 보고에 작업 이름과 입력·출력 토큰 수를 함께 보냅니다.
+- 기존 프로젝트는 `npx -y -- @steercards/agent-tools@0.7.0 setup --client codex --cwd .`로 CLI와 스킬을 업데이트하세요.
+
 ## 0.3.5 단일 스킬 설치
 
 - `setup`, 개별 설치, Desktop ZIP은 `steercards` 스킬 하나를 제공합니다.
