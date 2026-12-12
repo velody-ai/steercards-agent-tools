@@ -29,22 +29,32 @@ test('bound turns flush on card changes and completion, deduplicate responses an
       const row=JSON.parse(readFileSync(0,'utf8'));appendFileSync('reports.jsonl',JSON.stringify(row)+'\\n');
       console.log(JSON.stringify({structuredContent:{ok:true}}));`);
     await emit(lifecycle('task_started',first),usage(first,'1',8,2),usage(first,'1',8,2));
-    run('bind','101','작업 A');
+    assert.throws(()=>run('bind','101','작업 A','  '));
+    run('bind','101','작업 A','서버  구현');
+    assert.throws(()=>run('bind','101','작업 A','QA'));
     assert.equal((await reports())[0].title,'테스트 대화');
     assert.equal((await reports())[0].input,8);
+    assert.throws(()=>run('work','102','QA'));
+    run('work','101','QA');
     run('flush');
     await delay(1500);
     assert.equal((await reports()).length,1,'unchanged usage must not send a second MCP report');
     await emit(usage(first,'2',3,1));run('flush');
     await until(async()=>(await reports()).some(r=>r.turnId===first && r.input===11));
+    run('work','101','서버 구현');
     await emit(usage(first,'3',1,2),lifecycle('task_complete',first));
     await until(async()=>(await reports()).some(r=>r.turnId===first && r.input===12 && r.output===5));
     await emit(lifecycle('task_started',second),usage(second,'4',5,1));
-    run('bind','102','작업 B');
+    run('bind','102','작업 B','로그인 화면 수정');
     await emit({type:'event_msg',payload:{type:'user_message',message:'카드 A 참고'}},usage(second,'5',0,0),lifecycle('task_complete',second));
     await until(async()=>(await reports()).some(r=>r.cardId===102 && r.revision===2));
     const all=await reports();
     assert.ok(all.every(r=>r.cardId===(r.turnId===first?101:102)));
+    assert.deepEqual(all.filter(r=>r.turnId===first).at(-1).workItems,[
+      {name:'서버 구현',input:9,output:4,partial:false},
+      {name:'QA',input:3,output:1,partial:false},
+    ]);
+    assert.equal(all.at(-1).workItems[0].name,'로그인 화면 수정');
     assert.equal(all.at(-1).input,5);
     assert.equal(all.at(-1).partial,false);
   } finally { await rm(root,{recursive:true,force:true}); }

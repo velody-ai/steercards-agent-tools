@@ -1,5 +1,5 @@
 import { createReadStream } from 'node:fs';
-import { mkdir, open, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
+import { mkdir, open, rename, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
 import { spawn, execFileSync } from 'node:child_process';
@@ -45,6 +45,7 @@ export function turnMeter(thread, selectedTurn) {
   let finished = false, revision = 0, seenInput = false, seenOutput = false;
   let input = 0, output = 0, missing = false, activeTurn, observedStart = false;
   const responses = new Set();
+  const deltas = [];
   return {
     observe({type,payload:p}) {
       if (!p) return;
@@ -60,17 +61,33 @@ export function turnMeter(thread, selectedTurn) {
       }
       if (type === 'event_msg' && p.type === 'task_complete' && p.turn_id === turn) finished = true;
       if (type !== 'token_usage_record' || p.thread_id !== thread || p.turn_id !== turn) return;
-      if (typeof p.response_id !== 'string' || !p.response_id) { missing = true; revision++; return; }
+      if (typeof p.response_id !== 'string' || !p.response_id) { missing = true; deltas.push([null,null]); revision++; return; }
       if (responses.has(p.response_id)) return;
       responses.add(p.response_id);
       const add = (value) => Number.isSafeInteger(value) && value >= 0;
+      deltas.push([add(p.usage?.input_tokens) ? p.usage.input_tokens : null,
+        add(p.usage?.output_tokens) ? p.usage.output_tokens : null]);
       if (add(p.usage?.input_tokens)) { input += p.usage.input_tokens; seenInput = true; } else missing = true;
       if (add(p.usage?.output_tokens)) { output += p.usage.output_tokens; seenOutput = true; } else missing = true;
       revision++;
     },
     get activeTurn() { return activeTurn; },
     get finished() { return finished; },
-    snapshot() {
+    snapshot(boundaries) {
+      if (boundaries?.length && revision) {
+        const groups = new Map();
+        let index = 0;
+        for (const [position, [i,o]] of deltas.entries()) {
+          while (boundaries[index+1]?.start <= position) index++;
+          const name = boundaries[index].name;
+          const row = groups.get(name) ?? {name,input:null,output:null,partial:false};
+          if (i !== null) row.input = (row.input ?? 0) + i;
+          if (o !== null) row.output = (row.output ?? 0) + o;
+          row.partial ||= i === null || o === null;
+          groups.set(name,row);
+        }
+        return {...this.snapshot(),workItems:[...groups.values()]};
+      }
       return {revision,input:seenInput ? input : null,output:seenOutput ? output : null,partial:missing || !seenInput || !seenOutput};
     },
   };
@@ -105,14 +122,18 @@ function report(job, snapshot) {
 }
 
 async function run() {
-  const [action,arg,title] = process.argv.slice(2);
+  const [action,arg,title,work] = process.argv.slice(2);
   const thread = process.env.CODEX_THREAD_ID;
   if (!thread || !uuid.test(thread)) throw Error('Run this command inside the assigned Codex conversation.');
   const dir = resolve('.steercards','usage',thread);
   const sessions = join(process.env.CODEX_HOME || join(homedir(),'.codex'),'sessions');
   const rollout = await findRollout(sessions,thread);
-  if (action === 'bind') {
+  if (action === 'bind' || action === 'work') {
     const cardId = Number(arg);
+    const raw = action === 'work' ? title : work;
+    const name = raw?.normalize('NFC').trim().replace(/\s+/gu,' ');
+    if ((action === 'work' || raw !== undefined) && (!name || name.length > 64 || /[\u0000-\u001f\u007f]/u.test(name)))
+      throw Error('Use a short work name (1–64 characters).');
     if (!Number.isSafeInteger(cardId) || cardId <= 0 || !title?.trim() || title.length > 160) throw Error('bind CARD_ID "conversation title"');
     const finder = turnMeter(thread);
     await readRecords(rollout,0,r=>finder.observe(r));
@@ -120,19 +141,38 @@ async function run() {
     if (!uuid.test(turn)) throw Error('No active Codex turn.');
     await mkdir(dir,{recursive:true,mode:0o700});
     const path = join(dir,turn+'.json');
-    const job = {cardId,thread,turn,title:await conversationTitle(join(sessions,'..','session_index.jsonl'),thread,title.trim())};
+    const meter = turnMeter(thread,turn);
+    await readRecords(rollout,0,r=>meter.observe(r));
+    if (action === 'work') {
+      const job = JSON.parse(await readFile(path,'utf8'));
+      if (job.cardId !== cardId || job.thread !== thread || job.turn !== turn || !job.boundaries?.length)
+        throw Error('Bind this turn to the card with an initial work name first.');
+      const last = job.boundaries.at(-1);
+      if (last.name === name) return;
+      const start = meter.snapshot().revision;
+      if (start < last.start) throw Error('Codex rollout was truncated.');
+      if (last.start === start) job.boundaries.pop();
+      job.boundaries.push({start,name});
+      if (new Set(job.boundaries.map(b=>b.name)).size > 128) throw Error('Too many work names for one turn.');
+      // Only persist a local checkpoint. The next scheduled report includes the new allocation.
+      const temp = path+'.'+process.pid+'.tmp';
+      await writeFile(temp,JSON.stringify(job),{mode:0o600,flag:'wx'});
+      await rename(temp,path);
+      return;
+    }
+    let job = {cardId,thread,turn,boundaries:name ? [{start:0,name}] : undefined,title:await conversationTitle(join(sessions,'..','session_index.jsonl'),thread,title.trim())};
     try {
       const file = await open(path,'wx',0o600);
       try { await file.writeFile(JSON.stringify(job)); } finally { await file.close(); }
     } catch (e) {
       if (e.code !== 'EEXIST') throw e;
-      if (JSON.parse(await readFile(path,'utf8')).cardId !== cardId) throw Error('This turn already belongs to another card.');
+      job = JSON.parse(await readFile(path,'utf8'));
+      if (job.cardId !== cardId) throw Error('This turn already belongs to another card.');
+      if (name && job.boundaries?.at(-1)?.name !== name) throw Error('Use work CARD_ID "name" to change work.');
     }
     // A failed first report leaves the turn bound. The watcher can replay it after a disconnect.
-    const meter = turnMeter(thread,turn);
-    await readRecords(rollout,0,r=>meter.observe(r));
     let initialError;
-    try { report(job,meter.snapshot()); } catch (error) { initialError = error; }
+    try { report(job,meter.snapshot(job.boundaries)); } catch (error) { initialError = error; }
     for (const file of await readdir(dir)) {
       const id = basename(file,'.json');
       if (!uuid.test(id) || !file.endsWith('.json')) continue;
@@ -151,7 +191,7 @@ async function run() {
     await writeFile(join(dir,'flush'),String(Date.now()),{mode:0o600});
     return;
   }
-  if (action !== 'watch' || !uuid.test(arg)) throw Error('Expected bind, flush, or watch.');
+  if (action !== 'watch' || !uuid.test(arg)) throw Error('Expected bind, work, flush, or watch.');
   const path = join(dir,arg+'.json');
   const job = JSON.parse(await readFile(path,'utf8'));
   if (job.thread !== thread || job.turn !== arg) throw Error('Invalid turn binding.');
@@ -174,7 +214,11 @@ async function run() {
     if (snapshot.revision !== sent && (Date.now()-lastAttempt >= interval || signal > lastSignal || (final && !finalAttempted))) {
       lastAttempt = Date.now();
       if (final) finalAttempted = true;
-      try { report(job,snapshot); sent = snapshot.revision; } catch { /* Keep the binding and retry the same revision. */ }
+      try {
+        const {boundaries} = JSON.parse(await readFile(path,'utf8'));
+        report(job,meter.snapshot(boundaries));
+        sent = snapshot.revision;
+      } catch { /* Keep the binding and retry the same revision. */ }
     }
     if (final && sent === snapshot.revision) { await unlink(path).catch(()=>{}); await unlink(heartbeat).catch(()=>{}); return; }
     lastSignal = signal;
