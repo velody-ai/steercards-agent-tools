@@ -7,7 +7,7 @@ Access Steercards from a project shell with Node.js 22 or later. Use the Agent c
 Store `STEERCARDS_AGENT_KEY` in the project environment or its gitignored `.env`. From the project directory run:
 
 ```sh
-npx -y -- @steercards/agent-tools@0.9.0 setup --client codex --cwd .
+npx -y -- @steercards/agent-tools@0.10.0 setup --client codex --cwd .
 node -- .steercards/cli/codex.mjs doctor --connect
 node -- .steercards/cli/codex.mjs call list_workspaces
 ```
@@ -15,6 +15,26 @@ node -- .steercards/cli/codex.mjs call list_workspaces
 For Claude Code and Cursor select `claude-code` or `cursor` and use the returned `cliPath`. A shell-enabled project session can use the installed CLI immediately. Shell-less chat sessions cannot execute it.
 
 See the [artifact guide](skills/steercards/references/files.md) for private HTML bundles, public links and selection drafts.
+
+## Grok Bot과 Others (기타) 연결
+
+Grok Bot은 `grok-bot`을 선택하세요. 목록에 없는 봇이나 LLM이 프로젝트 셸에서 Node.js 22 이상을 실행할 수 있으면 `generic`을 선택하세요. 두 방식 모두 클라이언트별 MCP 설정 파일을 읽거나 변경하지 않습니다.
+
+| 환경 | `--client` | 스킬 위치 | 연결 확인 명령 |
+| --- | --- | --- | --- |
+| Grok Bot | `grok-bot` | `.claude/skills/steercards` | `node -- .steercards/cli/grok-bot.mjs doctor --connect` |
+| Others (기타) | `generic` | `.agents/skills/steercards` | `node -- .steercards/cli/generic.mjs doctor --connect` |
+
+Grok Bot은 기존에 읽을 수 있는 Claude Code 스킬 경로를 사용합니다. 범용 설치는 여러 에이전트가 공유할 수 있는 경로를 사용합니다. 스킬을 자동으로 찾지 못하면 해당 디렉터리의 `SKILL.md`를 직접 읽으세요.
+
+처음 연결할 때는 Steercards의 설치 프롬프트로 일회용 코드를 표준 입력에 전달하세요. 설치기가 프로젝트 `.env`에 Agent Key를 저장하고 `.env`와 `.steercards/`를 Git에서 제외한 뒤 연결을 확인합니다. 결과에서 `ok: true`와 `doctor.connected: true`를 확인하세요.
+
+이미 키가 있다면 프로젝트에서 해당 명령 하나만 실행하고 위 표의 명령으로 연결을 확인하세요. 아래 명령은 `.env`를 변경하지 않습니다.
+
+```sh
+npx -y -- @steercards/agent-tools@0.10.0 setup --client grok-bot --cwd .
+npx -y -- @steercards/agent-tools@0.10.0 setup --client generic --cwd .
+```
 
 ## Read and update cards
 

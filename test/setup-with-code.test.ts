@@ -426,3 +426,33 @@ test('actual exchange and MCP doctor use stored file key instead of invoking env
     if (previousUrl === undefined) delete process.env.STEERCARDS_MCP_URL; else process.env.STEERCARDS_MCP_URL = previousUrl;
   }
 });
+
+for (const client of ['grok-bot', 'generic']) {
+  test(`${client}: stores the exchanged key, excludes local files and runs doctor with the saved key`, async t => {
+    const cwd = await fixture(t), home = await fixture(t);
+    const calls: string[] = [];
+    t.mock.method(globalThis, 'fetch', async (input: string, init: RequestInit) => {
+      const request = new Request(input, init);
+      if (request.headers.get('authorization') !== `Bearer ${token}`) return new Response(null, { status: 401 });
+      if (request.method !== 'POST') return new Response(null, { status: 405 });
+      const { id, method, params } = await request.json();
+      if (id === undefined) return new Response(null, { status: 202 });
+      calls.push(method === 'tools/call' ? params.name : method);
+      const result = method === 'initialize'
+        ? { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } }
+        : method === 'tools/list' ? { tools: [{ name: 'list_workspaces', inputSchema: { type: 'object' } }] }
+        : { content: [{ type: 'text', text: '{"ok":true}' }] };
+      return Response.json({ jsonrpc: '2.0', id, result });
+    });
+    const report = await setupWithCode({ client, cwd, home, code }, { fetch: async () => response() });
+    assert.equal(report.ok, true, report.error);
+    assert.equal(report.doctor.connected, true);
+    assert.deepEqual(calls, ['initialize', 'tools/list', 'list_workspaces']);
+    assert.equal(report.setup?.cliPath, join(cwd, '.steercards', 'cli', client + '.mjs'));
+    assert.equal(await readFile(join(cwd, '.env'), 'utf8'), `STEERCARDS_AGENT_KEY=${token}\n`);
+    assert.match(await readFile(join(cwd, '.gitignore'), 'utf8'), /\/\.env\n\/\.steercards\//);
+    assert.deepEqual((await readdir(cwd)).sort(), [client === 'generic' ? '.agents' : '.claude', '.env', '.gitignore', '.steercards']);
+    assert.deepEqual(await readdir(home), []);
+    for (const secret of [token, code]) assert.ok(!JSON.stringify(report).includes(secret));
+  });
+}

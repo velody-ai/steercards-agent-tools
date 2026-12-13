@@ -466,3 +466,44 @@ test('setup still upgrades the original single-skill manifest', async t => {
   assert.equal((await setup(options, { source })).status, 'updated');
   assert.equal((await setup(options, { source })).status, 'unchanged');
 });
+
+for (const [client, dir] of [['grok-bot', '.claude'], ['generic', '.agents']]) {
+  test(`${client}: shell setup owns only the CLI and skill and protects edits on upgrade`, async t => {
+    const { cwd, home, source } = await fixture(t);
+    const options = { client, cwd, home, local: true };
+    const deps = { source, version: '0.10.0' };
+    const existing = join(cwd, '.mcp.json');
+    await put(existing, '{"mcpServers":{"steercards":{"command":"custom"}}}');
+    const before = await tree(cwd);
+    assert.throws(() => clientConfig(client), /no MCP configuration/);
+    const preview = await setup({ ...options, dryRun: true }, deps);
+    assert.equal(preview.paths.config, undefined);
+    assert.deepEqual(await tree(cwd), before);
+    const first = await setup(options, deps);
+    assert.equal(first.status, 'installed');
+    assert.equal(first.cliPath, join(cwd, '.steercards', 'cli', client + '.mjs'));
+    assert.equal(first.paths.skill, join(cwd, dir, 'skills', 'steercards'));
+    assert.equal(first.paths.manifest, join(cwd, '.steercards', 'setup', client + '.json'));
+    const manifest = JSON.parse(await readFile(first.paths.manifest, 'utf8'));
+    assert.equal(manifest.config, undefined);
+    assert.deepEqual(manifest.paths, first.paths);
+    assert.equal(first.nextSteps.length, 1);
+    assert.equal((await setup(options, deps)).status, 'unchanged');
+    const upgrade = { source, version: '0.10.1' };
+    await writeFile(join(source, 'SKILL.md'), 'Updated');
+    const installed = await tree(cwd);
+    await assert.rejects(setup(options, { ...upgrade, beforeWrite(path) {
+      if (path === first.paths.manifest) throw new Error('fixture failure');
+    } }), /fixture failure/);
+    assert.deepEqual(await tree(cwd), installed);
+    assert.equal((await setup(options, upgrade)).status, 'updated');
+    const skill = join(first.paths.skill!, 'SKILL.md');
+    await writeFile(skill, 'User edits');
+    await assert.rejects(setup(options, upgrade), /Managed skill file/);
+    assert.equal(await readFile(skill, 'utf8'), 'User edits');
+    await writeFile(first.cliPath!, 'Custom launcher');
+    await assert.rejects(setup(options, upgrade), /launcher was edited/);
+    assert.equal((await tree(cwd))['.mcp.json'], before['.mcp.json']);
+    assert.deepEqual(await readdir(home), []);
+  });
+}

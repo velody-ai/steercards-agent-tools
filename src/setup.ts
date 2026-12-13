@@ -8,7 +8,7 @@ import { parse as parseToml } from 'smol-toml';
 import { pathToFileURL } from 'node:url';
 import { validateMcpUrl } from './config.js';
 import { zipSync } from 'fflate';
-import { clientConfig, clients, packageInfo, packageRoot, skillNames, skillRoots, type SkillName } from './install.js';
+import { clientConfig, clients, isShellClient, skillDirectory, packageInfo, packageRoot, skillNames, skillRoots, type SkillName } from './install.js';
 
 export interface SetupOptions {
   client: string;
@@ -29,7 +29,7 @@ export interface SetupReport {
   client: string;
   version: string;
   status: 'installed' | 'updated' | 'unchanged' | 'dry-run';
-  paths: { config: string; skill?: string; skillZip?: string; skills?: Partial<Record<SkillName, string>>; skillZips?: Partial<Record<SkillName, string>>; manifest: string };
+  paths: { config?: string; skill?: string; skillZip?: string; skills?: Partial<Record<SkillName, string>>; skillZips?: Partial<Record<SkillName, string>>; manifest: string };
   cliPath?: string;
   actions: string[];
   nextSteps: string[];
@@ -65,7 +65,7 @@ interface Manifest {
   version: string;
   options: { cwd: string; local: boolean; mode: string; url?: string; envFile?: string };
   paths: SetupReport['paths'];
-  config: { format: 'toml' | 'jsonc'; fields: Fields; blockHash?: string };
+  config?: { format: 'toml' | 'jsonc'; fields: Fields; blockHash?: string };
   skills: Partial<Record<RecordedSkill, SkillOwnership>>;
 }
 interface SkillOwnership { files: Record<string, string>; zipHash?: string }
@@ -186,7 +186,7 @@ function changedConfiguration(text: string, original: ObjectValue, generatedText
   const currentFields = fields(current ?? {});
   const fromRawConfig = current && !previous && isDeepStrictEqual(currentFields, fields(serverFrom(parseConfig(rawConfig, toml), key)!));
   if (previous) {
-    if (!current || !isDeepStrictEqual(currentFields, previous.config.fields)) throw new Error('Managed steercards MCP fields were changed. Restore them from your setup version or move the configuration before retrying; no files were changed.');
+    if (!current || !isDeepStrictEqual(currentFields, previous.config?.fields)) throw new Error('Managed steercards MCP fields were changed. Restore them from your setup version or move the configuration before retrying; no files were changed.');
   } else if (current && !fromRawConfig && !isDeepStrictEqual(currentFields, fields(desired))) {
     throw new Error('An unmanaged steercards MCP configuration differs from this setup. Review and move its entry before retrying; no files were changed.');
   }
@@ -200,7 +200,7 @@ function changedConfiguration(text: string, original: ObjectValue, generatedText
       const end = text.indexOf(`${endMarker}\n`, start);
       if (start < 0 || end < 0 || text.indexOf(startMarker, start + startMarker.length) >= 0 || text.indexOf(endMarker, end + endMarker.length) >= 0) throw new Error('The managed steercards TOML block was changed or is ambiguous. Restore its markers before retrying; no files were changed.');
       const oldBlock = text.slice(start, end + endMarker.length + 1);
-      if (hash(oldBlock) !== previous.config.blockHash) throw new Error('The managed steercards TOML block was edited. Restore it or move the entry before retrying; no files were changed.');
+      if (hash(oldBlock) !== previous.config?.blockHash) throw new Error('The managed steercards TOML block was edited. Restore it or move the entry before retrying; no files were changed.');
       result = text.slice(0, start) + block + text.slice(end + endMarker.length + 1);
     } else {
       if (text.includes(startMarker) || text.includes(endMarker)) throw new Error('Unmanaged steercards setup markers already exist. Review and move the block before retrying.');
@@ -238,7 +238,7 @@ function migrateConfig(text: string, toml: boolean, previous: Manifest | undefin
   const original = parseConfig(text, toml);
   const current = serverFrom(original, key);
   if (!current) return text;
-  if (!previous || previous.schemaVersion === 3 || !isDeepStrictEqual(fields(current), previous.config.fields)
+  if (!previous || previous.schemaVersion === 3 || !isDeepStrictEqual(fields(current), previous.config?.fields)
       || Object.keys(current).some(name => !fieldNames.some(field => field === name))) return;
   let result: string;
   if (toml) {
@@ -246,7 +246,7 @@ function migrateConfig(text: string, toml: boolean, previous: Manifest | undefin
     const end = text.indexOf(endMarker, start);
     if (start < 0 || end < 0 || text.lastIndexOf(startMarker) !== start || text.lastIndexOf(endMarker) !== end) return;
     const after = end + endMarker.length + 1;
-    if (hash(text.slice(start, after)) !== previous.config.blockHash) return;
+    if (hash(text.slice(start, after)) !== previous.config?.blockHash) return;
     result = text.slice(0, start) + text.slice(after);
   } else {
     const edits = modify(text, [key, 'steercards'], undefined, {});
@@ -278,12 +278,17 @@ function readManifest(bytes: Buffer, client: string, paths: SetupReport['paths']
   try { value = JSON.parse(bytes.toString('utf8')) as ObjectValue; }
   catch { throw new Error('Setup manifest is invalid. Review or move it before retrying.'); }
   const invalid = () => new Error('Setup manifest does not match this installation. Review or move it before retrying.');
-  if (!object(value) || ![1, 2, 3].includes(value.schemaVersion as number) || value.client !== client || typeof value.version !== 'string' || !object(value.paths) || !object(value.options) || typeof value.options.local !== 'boolean' || typeof value.options.mode !== 'string' || value.options.cwd !== dirname(dirname(dirname(paths.manifest))) || !object(value.config) || !object(value.config.fields)) throw invalid();
+  if (!object(value) || ![1, 2, 3].includes(value.schemaVersion as number) || value.client !== client || typeof value.version !== 'string' || !object(value.paths) || !object(value.options) || typeof value.options.local !== 'boolean' || typeof value.options.mode !== 'string' || value.options.cwd !== dirname(dirname(dirname(paths.manifest)))) throw invalid();
   const { skills: recordedPaths, skillZips: recordedZips, ...legacyPaths } = value.paths;
   const { skills: expectedPaths, skillZips: expectedZips, ...expectedLegacy } = paths;
   if (!isDeepStrictEqual(legacyPaths, expectedLegacy)) throw invalid();
-  for (const name of fieldNames) if (typeof value.config.fields[name] !== 'string') throw new Error('Setup manifest has invalid configuration ownership.');
-  if (value.config.format !== (client === 'codex' ? 'toml' : 'jsonc') || (value.schemaVersion !== 3 && client === 'codex' && typeof value.config.blockHash !== 'string')) throw new Error('Setup manifest has invalid configuration ownership.');
+  if (isShellClient(client)) {
+    if (value.schemaVersion !== 3 || value.config !== undefined) throw invalid();
+  } else {
+    if (!object(value.config) || !object(value.config.fields)) throw invalid();
+    for (const name of fieldNames) if (typeof value.config.fields[name] !== 'string') throw new Error('Setup manifest has invalid configuration ownership.');
+    if (value.config.format !== (client === 'codex' ? 'toml' : 'jsonc') || (value.schemaVersion !== 3 && client === 'codex' && typeof value.config.blockHash !== 'string')) throw new Error('Setup manifest has invalid configuration ownership.');
+  }
   if (value.schemaVersion === 3 && (typeof value.launcherHash !== 'string' || !/^[a-f0-9]{64}$/.test(value.launcherHash))) throw invalid();
   let ownership: ObjectValue;
   if (value.schemaVersion === 1) {
@@ -325,7 +330,7 @@ export async function refreshManagedSetup(_options: SetupOptions, _dependencies:
   return { status: 'skipped' };
 }
 
-/** Configure MCP and the matching skill, preserving unrelated client data. */
+/** Install the project CLI or MCP and the matching skill, preserving unrelated client data. */
 export async function setup(options: SetupOptions, dependencies: SetupDependencies = {}): Promise<SetupReport> {
   if (!clients.includes(options.client as typeof clients[number])) throw new Error(`Unknown client. Choose ${clients.join(', ')}.`);
   const client = options.client.startsWith('codex') ? 'codex' : options.client;
@@ -335,7 +340,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   if (!sources.steercards || Object.keys(sources).some(name => !skillNames.includes(name as SkillName))) throw new Error('Setup sources must include steercards and only supported skill names.');
   const managedNames = skillNames.filter(name => sources[name] !== undefined);
   const toml = client === 'codex';
-  let configPath: string;
+  let configPath: string | undefined;
   let skillPath: string | undefined;
   let zipPath: string | undefined;
   if (client === 'claude-desktop') {
@@ -346,15 +351,16 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
     configPath = join(base, 'Claude', 'claude_desktop_config.json');
     zipPath = join(cwd, '.steercards', 'steercards-skill.zip');
   } else {
-    const directory = client === 'codex' ? '.codex' : client === 'claude-code' ? '.claude' : '.cursor';
-    configPath = client === 'claude-code' ? join(cwd, '.mcp.json') : join(cwd, directory, toml ? 'config.toml' : 'mcp.json');
-    skillPath = join(cwd, client === 'codex' ? '.agents' : directory, 'skills', 'steercards');
+    if (client === 'claude-code') configPath = join(cwd, '.mcp.json');
+    if (client === 'codex') configPath = join(cwd, '.codex', 'config.toml');
+    if (client === 'cursor') configPath = join(cwd, '.cursor', 'mcp.json');
+    skillPath = join(cwd, skillDirectory(client), 'skills', 'steercards');
   }
   const skillPaths = skillPath ? Object.fromEntries(skillNames.map(name => [name, join(dirname(skillPath!), name)])) as Record<SkillName, string> : undefined;
   const zipPaths = zipPath ? Object.fromEntries(skillNames.map(name => [name, join(dirname(zipPath!), `${name}-skill.zip`)])) as Record<SkillName, string> : undefined;
-  const expectedPaths: SetupReport['paths'] = { config: configPath, ...(skillPath ? { skill: skillPath, skills: skillPaths } : { skillZip: zipPath, skillZips: zipPaths }), manifest: join(cwd, '.steercards', 'setup', `${client}.json`) };
+  const expectedPaths: SetupReport['paths'] = { ...(configPath ? { config: configPath } : {}), ...(skillPath ? { skill: skillPath, skills: skillPaths } : { skillZip: zipPath, skillZips: zipPaths }), manifest: join(cwd, '.steercards', 'setup', `${client}.json`) };
   const paths: SetupReport['paths'] = { ...expectedPaths, ...(skillPaths ? { skills: Object.fromEntries(managedNames.map(name => [name, skillPaths[name]])) } : { skillZips: Object.fromEntries(managedNames.map(name => [name, zipPaths![name]])) }) };
-  const lockPath = options.cliOnly && client === 'claude-desktop' ? `${paths.manifest}.lock` : `${configPath}.steercards-setup.lock`;
+  const lockPath = !configPath || (options.cliOnly && client === 'claude-desktop') ? `${paths.manifest}.lock` : `${configPath}.steercards-setup.lock`;
   const baselines = new Map<string, Snapshot>();
   const remember = async (path: string): Promise<Snapshot> => {
     if (!baselines.has(path)) baselines.set(path, await snapshot(path));
@@ -364,7 +370,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   const manifestBefore = await remember(paths.manifest);
   const previous = manifestBefore ? readManifest(manifestBefore.bytes, client, expectedPaths) : undefined;
   if (previous && Object.keys(previous.skills).some(name => name !== retiredSkill && !managedNames.includes(name as SkillName))) throw new Error('Setup sources omit a previously managed skill. No files were changed.');
-  const cliOnly = options.cliOnly || previous?.schemaVersion === 3;
+  const cliOnly = !configPath || options.cliOnly || previous?.schemaVersion === 3;
   const effective = {
     cwd,
     local: options.local ?? previous?.options.local ?? false,
@@ -374,17 +380,32 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   };
   if (!/^\d+\.\d+\.\d+$/.test(version)) throw new Error('Setup requires an exact stable package version.');
   const runtimePath = effective.local ? undefined : join(cwd, '.steercards', 'runtime', client, version, 'cli.mjs');
-  const generatedText = clientConfig(client, { ...effective, runtimePath });
-  const desired = serverFrom(parseConfig(generatedText, toml), toml ? 'mcp_servers' : 'mcpServers')!;
-  const configBefore = await remember(configPath);
-  const configText = configBefore?.bytes.toString('utf8') ?? (toml ? '' : '{}\n');
-  let migrated: string | undefined;
-  if (cliOnly && configBefore && client !== 'claude-desktop') {
-    try { migrated = migrateConfig(configText, toml, previous); }
-    catch { /* A malformed host configuration is user-managed. Preserve its bytes. */ }
-  }
-  const configAfter = cliOnly ? undefined : changedConfiguration(configText, parseConfig(configText, toml), generatedText, desired, toml, previous, clientConfig(client, effective));
   const plan = new Map<string, Buffer | null>();
+  let config: Manifest['config'];
+  let configWrite: string | undefined;
+  let reviewConfig = false;
+  if (configPath) {
+    const generatedText = clientConfig(client, { ...effective, runtimePath });
+    const desired = serverFrom(parseConfig(generatedText, toml), toml ? 'mcp_servers' : 'mcpServers')!;
+    const configBefore = await remember(configPath);
+    const configText = configBefore?.bytes.toString('utf8') ?? (toml ? '' : '{}\n');
+    config = { format: toml ? 'toml' : 'jsonc', fields: fields(desired) };
+    if (!cliOnly) {
+      const after = changedConfiguration(configText, parseConfig(configText, toml), generatedText, desired, toml, previous, clientConfig(client, effective));
+      if (after.blockHash) config.blockHash = after.blockHash;
+      configWrite = after.text;
+    } else if (configBefore) {
+      let migrated: string | undefined;
+      if (client !== 'claude-desktop') {
+        try { migrated = migrateConfig(configText, toml, previous); }
+        catch { /* Preserve malformed user configuration. */ }
+      }
+      if (migrated === undefined) reviewConfig = true;
+      else if (migrated !== configText) configWrite = migrated;
+    }
+  } else if (!['compact', 'full'].includes(effective.mode)) {
+    throw new Error('Mode must be compact or full.');
+  }
   const retired = previous?.skills[retiredSkill];
   let retainedWorkflow: string | undefined;
   if (retired) {
@@ -411,8 +432,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
     if (existing && !existing.bytes.equals(bundle)) throw new Error('The existing pinned runtime differs from this release. Review it before retrying; no files were changed.');
     plan.set(runtimePath, bundle);
   }
-  if (configAfter) plan.set(configPath, Buffer.from(configAfter.text));
-  if (migrated !== undefined && migrated !== configText) plan.set(configPath, Buffer.from(migrated));
+  if (configPath && configWrite !== undefined) plan.set(configPath, Buffer.from(configWrite));
   let cliPath: string | undefined;
   let launcherHash: string | undefined;
   if (cliOnly) {
@@ -469,7 +489,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
     }
     skills[skillName] = { files: fileHashes, ...(zipHash ? { zipHash } : {}) };
   }
-  const manifest: Manifest = { schemaVersion: cliOnly ? 3 : 2, ...(launcherHash ? { launcherHash } : {}), client, version, options: effective, paths, config: { format: toml ? 'toml' : 'jsonc', fields: fields(desired), ...(configAfter?.blockHash ? { blockHash: configAfter.blockHash } : {}) }, skills };
+  const manifest: Manifest = { schemaVersion: cliOnly ? 3 : 2, ...(launcherHash ? { launcherHash } : {}), client, version, options: effective, paths, ...(config ? { config } : {}), skills };
   plan.set(paths.manifest, Buffer.from(JSON.stringify(manifest, null, 2) + '\n'));
   for (const [path, bytes] of plan) {
     const before = await remember(path);
@@ -478,7 +498,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   const actions = [...plan].map(([path, bytes]) => `${bytes === null ? 'remove' : baselines.get(path) ? 'update' : 'create'} ${path}`);
   const nextSteps = cliPath ? [
     `From the project run node -- ".steercards/cli/${client}.mjs" doctor --connect, then tools or card CARD_KEY.`,
-    ...(configBefore && migrated === undefined ? [`Review the steercards entry in ${configPath}. If present, remove it manually after checking its custom settings and other projects that use it.`] : []),
+    ...(reviewConfig ? [`Review the steercards entry in ${configPath}. If present, remove it manually after checking its custom settings and other projects that use it.`] : []),
     ...(client === 'claude-desktop' ? ['Use a shell-enabled project session to run the CLI.'] : []),
   ] : client === 'claude-desktop'
     ? [`Restart Claude Desktop to load the MCP server.`, `Upload ${zipPath} in Claude's skill settings. Repeat the upload after a skill update.`, 'Set STEERCARDS_AGENT_KEY in the project .env or the referenced env file before using MCP.']
