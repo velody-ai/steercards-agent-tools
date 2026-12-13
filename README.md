@@ -7,12 +7,14 @@ Access Steercards from a project shell with Node.js 22 or later. Use the Agent c
 Store `STEERCARDS_AGENT_KEY` in the project environment or its gitignored `.env`. From the project directory run:
 
 ```sh
-npx -y -- @steercards/agent-tools@0.7.0 setup --client codex --cwd .
+npx -y -- @steercards/agent-tools@0.8.0 setup --client codex --cwd .
 node -- .steercards/cli/codex.mjs doctor --connect
 node -- .steercards/cli/codex.mjs call list_workspaces
 ```
 
 For Claude Code and Cursor select `claude-code` or `cursor` and use the returned `cliPath`. A shell-enabled project session can use the installed CLI immediately. Shell-less chat sessions cannot execute it.
+
+See the [artifact guide](skills/steercards/references/files.md) for private HTML bundles, public links and selection drafts.
 
 ## Read and update cards
 

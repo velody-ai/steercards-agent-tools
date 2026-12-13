@@ -245,6 +245,9 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
           assert.ok(resources.resources.some(resource => resource.uri === 'steercards://guide/exploration'));
           const resource = await client.readResource({ uri: 'steercards://guide/exploration' });
           assert.match(resource.contents[0].text, /nextCursor/);
+          const filesGuide = await client.readResource({ uri: 'steercards://guide/files' });
+          assert.match(filesGuide.contents[0].text, /set_artifact_public/);
+          assert.doesNotMatch(filesGuide.contents[0].text, /tree revision/i);
           if (mode === 'compact') {
             const guide = await client.callTool({ name: 'steercards_get_guide', arguments: { topic: 'exploration' } });
             assert.match(guide.structuredContent.guide, /comments\.md/);

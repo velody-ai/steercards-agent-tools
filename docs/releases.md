@@ -2,6 +2,12 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.8.0 카드 HTML 아티팩트
+
+- 프로젝트 스킬, MCP 가이드와 Desktop ZIP에 HTML·JS·CSS 묶음 예시와 이미지 업로드 절차를 담았습니다.
+- 카드 권한을 따르는 비공개 생성, 전체 교체, 공개 링크 발급과 폐기, 선택 결과를 댓글 초안으로 전달하는 방법을 안내합니다.
+- 기존 Codex 프로젝트는 `npx -y -- @steercards/agent-tools@0.8.0 setup --client codex --cwd .`로 업데이트하세요.
+
 ## 0.7.0 Codex 작업별 토큰 사용량
 
 - Codex가 카드 작업에 맥락에 맞는 이름을 붙입니다. 같은 이름의 작업은 여러 요청과 대화에 걸쳐 합산됩니다.
