@@ -9,11 +9,12 @@ const checkpoints = new Set(['update_card','add_comment','clear_agent_status','a
 export type Change = {tool:string;cardId?:number;statusChanged?:boolean;agentProfileId?:string};
 type ProductData = {card?:{id?:number};agentStatus?:{cardId?:number};comment?:{cardId?:number};cardId?:number;statusChanged?:boolean};
 
-export function usageChange(tool:string,raw:unknown,args:Record<string,unknown>):Change {
+export function usageChange(tool:string,raw:unknown,args:Record<string,unknown>,defaultProfileId?:string):Change {
+  const agentProfileId = args.agentProfileId ?? defaultProfileId;
   const data = raw as ProductData | undefined;
   const id = data?.card?.id ?? data?.agentStatus?.cardId ?? data?.comment?.cardId ?? data?.cardId ?? args.cardId;
   return {tool,cardId:typeof id==='number' && Number.isSafeInteger(id) && id>0 ? id : undefined,
-    statusChanged:data?.statusChanged,agentProfileId:typeof args.agentProfileId==='string' ? args.agentProfileId : undefined};
+    statusChanged:data?.statusChanged,agentProfileId:typeof agentProfileId==='string' ? agentProfileId : undefined};
 }
 
 export async function signalUsage(cwd:string, writes:Change[]) {

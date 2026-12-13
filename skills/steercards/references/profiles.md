@@ -4,6 +4,10 @@ Agent Key = authentication credential. Agent profile = registered actor identity
 
 ## Choose and use a profile
 
+Run `profile show` or offline `doctor` with the project CLI to see the default UUID and source. A null profile means no default. Offline status has `verified: false`. Use `doctor --connect` to check `list_workspaces` with the profile header. Successful verification covers this read and may include a handle and display name. Other operations can have narrower permissions.
+
+Use `profile set UUID` or `profile set @builder --workspace 42` with the project key in `.env`. Handles also work without `@`. Discovery ignores the current profile and can infer a single accessible workspace. The CLI rejects missing, ambiguous or inactive matches and saves only the verified UUID. Use `profile clear` to remove the project default. If verification fails, check the reported code, profile status, key binding and read scope. A malformed shell value must be corrected or unset in the shell.
+
 `list_agent_profiles(workspaceId)` and `get_agent_profile` expose current stable IDs, active state, key connections and management permissions. When acting as a profile, supply `agentProfileId` or configure `X-Agent-Profile-Id`; per-call input overrides the header. Use an active profile explicitly connected to the current key and authorized in the target scope.
 
 `actorName` is legacy display attribution and cannot replace or override a registered profile identity. Without a profile selection, the server may record legacy key attribution; do not represent it as a registered profile's activity.

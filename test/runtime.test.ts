@@ -40,10 +40,10 @@ interface Rpc { jsonrpc: '2.0'; id?: string | number; method: string; params?: {
 
 async function fixture(t: TestContext, handler?: (rpc: Rpc, res: ServerResponse) => boolean) {
   const calls: Rpc[] = [];
-  const seen: { method: string; authorization?: string; protocol?: string }[] = [];
+  const seen: { method: string; authorization?: string; profile?: string; protocol?: string }[] = [];
   const tools = [structuredClone(schema), structuredClone(mutation)];
   const http = createHttpServer(async (req: IncomingMessage, res: ServerResponse) => {
-    seen.push({ method: req.method ?? '', authorization: req.headers.authorization, protocol: req.headers['mcp-protocol-version'] as string | undefined });
+    seen.push({ method: req.method ?? '', authorization: req.headers.authorization, profile: req.headers['x-agent-profile-id'] as string, protocol: req.headers['mcp-protocol-version'] as string | undefined });
     if (req.headers.authorization !== `Bearer ${key}`) { res.writeHead(401); res.end('Unauthorized'); return; }
     if (req.method !== 'POST') { res.writeHead(405); res.end(); return; }
     let body = '';
@@ -102,6 +102,7 @@ test('SDK HTTP discovery follows pagination, caches defensively, refreshes, and 
   assert.equal(f.calls.filter(rpc => rpc.method === 'tools/list').length, 6);
   await f.runtime.listTools({ refresh: true });
   assert.equal(f.calls.filter(rpc => rpc.method === 'tools/list').length, 8);
+  assert.ok(f.seen.every(request => request.profile === undefined));
   assert.ok(f.seen.every(request => request.authorization === `Bearer ${key}`));
   assert.ok(f.seen.some(request => request.protocol === '2025-11-25'));
 });
@@ -283,11 +284,12 @@ test('compact and full local MCP modes expose their contract and preserve upstre
 test('real stdio transport keeps stdout as MCP frames and closes upstream on EOF', async t => {
   const f = await fixture(t);
   const root = fileURLToPath(new URL('../', import.meta.url));
+  const profile = '550e8400-e29b-41d4-a716-446655440000';
   const code = [
     `import {loadConfig} from ${JSON.stringify(new URL('../src/config.ts', import.meta.url).href)};`,
     `import {Runtime} from ${JSON.stringify(new URL('../src/runtime.ts', import.meta.url).href)};`,
     `import {startServer} from ${JSON.stringify(new URL('../src/server.ts', import.meta.url).href)};`,
-    `const config = await loadConfig({cwd:${JSON.stringify(f.cwd)},env:{STEERCARDS_AGENT_KEY:${JSON.stringify(key)},STEERCARDS_MCP_URL:${JSON.stringify(f.url)}}});`,
+    `const config = await loadConfig({cwd:${JSON.stringify(f.cwd)},env:{STEERCARDS_AGENT_KEY:${JSON.stringify(key)},STEERCARDS_AGENT_PROFILE_ID:${JSON.stringify(profile)},STEERCARDS_MCP_URL:${JSON.stringify(f.url)}}});`,
     'await startServer(new Runtime(config),{mode:"compact"});',
   ].join('\n');
   const transport = new StdioClientTransport({ command: process.execPath, args: ['--import', 'tsx', '--input-type=module', '-e', code], cwd: root, stderr: 'pipe' });
@@ -301,6 +303,7 @@ test('real stdio transport keeps stdout as MCP frames and closes upstream on EOF
   assert.equal(list.tools.length, 4);
   const result = await client.callTool({ name: 'steercards_call_tool', arguments: { name: 'read_card', arguments: { id: 17 } } });
   assert.deepEqual(result, success);
+  assert.ok(f.seen.length && f.seen.every(request => request.profile === profile));
   assert.ok(!stderr.includes(key));
   await client.close();
 });

@@ -87,3 +87,23 @@ test('a managed project keeps its file key paired with the file endpoint in a po
   assert.equal(config.url, 'https://project.example/api/mcp');
   assert.equal(config.keySource, 'env-file');
 });
+
+test('profile follows environment precedence except with a launcher project key', async t => {
+  const cwd = await directory(t);
+  const id = '550e8400-e29b-41d4-a716-446655440000';
+  const env = { STEERCARDS_AGENT_KEY: 'shell', STEERCARDS_AGENT_PROFILE_ID: id.replace(/0$/, '1') };
+  const file = join(cwd, '.env');
+  await writeFile(file, `STEERCARDS_AGENT_KEY=file\nSTEERCARDS_AGENT_PROFILE_ID=${id}\n`);
+  const shell = await loadConfig({ cwd, env });
+  assert.equal(shell.agentProfileId, env.STEERCARDS_AGENT_PROFILE_ID);
+  assert.equal(shell.profileSource, 'environment');
+  const project = await loadConfig({ cwd, env, preferProjectFile: true });
+  assert.equal(project.agentProfileId, id);
+  assert.equal(project.profileSource, 'env-file');
+  await writeFile(file, 'STEERCARDS_AGENT_KEY=file\n');
+  assert.equal((await loadConfig({ cwd, env, preferProjectFile: true })).agentProfileId, undefined);
+  for (const value of [id.toUpperCase(), 'builder', ' ']) {
+    await assert.rejects(loadConfig({ cwd, env: { STEERCARDS_AGENT_PROFILE_ID: value } }), /lowercase UUID/);
+  }
+  assert.equal((await loadConfig({ cwd, env: { STEERCARDS_AGENT_PROFILE_ID: '' } })).agentProfileId, undefined);
+});

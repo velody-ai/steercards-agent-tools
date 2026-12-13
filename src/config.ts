@@ -5,7 +5,11 @@ import { parse } from 'dotenv';
 /** Verified against the product HTTP route and production deployment workflow. */
 export const DEFAULT_MCP_URL = 'https://steercards.com/api/mcp';
 
+export const profileIdPattern = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
 export interface Config {
+  agentProfileId?: string;
+  profileSource?: 'environment' | 'env-file';
   url: string;
   agentKey: string;
   cwd: string;
@@ -67,5 +71,13 @@ export async function loadConfig(options: ConfigOptions = {}): Promise<Config> {
     throw new ConfigError('Set STEERCARDS_AGENT_KEY to a nonempty Agent Key without whitespace.');
   }
   const url = validateMcpUrl(options.url ?? (projectKey ? file.STEERCARDS_MCP_URL ?? DEFAULT_MCP_URL : env.STEERCARDS_MCP_URL ?? file.STEERCARDS_MCP_URL ?? DEFAULT_MCP_URL));
-  return { url, agentKey, cwd, envFile, keySource: fromEnvironment ? 'environment' : 'env-file' };
+  const shellProfile = !projectKey && env.STEERCARDS_AGENT_PROFILE_ID !== undefined;
+  const agentProfileId = shellProfile ? env.STEERCARDS_AGENT_PROFILE_ID : file.STEERCARDS_AGENT_PROFILE_ID;
+  if (agentProfileId && !profileIdPattern.test(agentProfileId)) {
+    const fix = shellProfile ? 'Correct or unset the environment variable.' : 'Fix the selected file or use profile set or profile clear for the project .env.';
+    throw new ConfigError(`STEERCARDS_AGENT_PROFILE_ID must be a lowercase UUID. ${fix}`);
+  }
+  return { url, agentKey, cwd, envFile,
+    ...(agentProfileId ? { agentProfileId, profileSource: shellProfile ? 'environment' : 'env-file' } : {}),
+    keySource: fromEnvironment ? 'environment' : 'env-file' };
 }

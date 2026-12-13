@@ -2,6 +2,12 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.11.0 프로젝트 기본 에이전트 프로필 (SC-1547)
+
+- 프로젝트 CLI에서 `profile show`, `profile set @builder --workspace 42`, `profile clear`로 기본 프로필을 관리합니다. 설치 시 `--agent-profile`로도 지정할 수 있습니다.
+- CLI와 stdio 서버는 `STEERCARDS_AGENT_PROFILE_ID`의 UUID를 요청 헤더로 전송합니다. 호출별 `agentProfileId`가 우선합니다. `doctor --connect`로 읽기 권한을 확인합니다.
+- npm에 0.11.0을 게시하고 설치 및 프로필 연결을 검증한 뒤 앱 연결 가이드의 설치 버전을 갱신합니다.
+
 ## 0.10.0 Grok Bot과 Others (기타) 연결 (SC-1546)
 
 - Grok Bot은 `grok-bot`, 목록에 없는 셸 환경은 `generic`으로 설치합니다. 각각 `.claude/skills/steercards`와 `.agents/skills/steercards`에 스킬을 설치하고 `.steercards/cli/<client>.mjs`를 제공합니다.

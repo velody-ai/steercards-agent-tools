@@ -8,7 +8,7 @@ const reads = new Set(['get_board', 'get_card', 'get_card_context', 'list_commen
 const writes = new Set(['create_card', 'update_card', 'add_comment', 'set_card_property_value', 'archive_card', 'restore_card', 'set_agent_status', 'clear_agent_status']);
 type WriteReceipt = { tool: string; cardId?: number; outcome: 'confirmed' | 'unconfirmed' };
 
-export async function runCode(source: string, runtime: Pick<Runtime, 'callTool'>, boardId: number, allowWrite: boolean, signal: AbortSignal, onWrite?: (change:Change)=>void) {
+export async function runCode(source: string, runtime: Pick<Runtime, 'callTool'>, boardId: number, allowWrite: boolean, signal: AbortSignal, onWrite?: (change:Change)=>void, defaultProfileId?:string) {
   if (Buffer.byteLength(source) > 16384) throw new Error('Program exceeds 16 KiB.');
   const module = await newQuickJSAsyncWASMModuleFromVariant(variant.default);
   const vm = module.newContext();
@@ -47,7 +47,7 @@ export async function runCode(source: string, runtime: Pick<Runtime, 'callTool'>
         }
         if (writing) {
           receipt.outcome = 'confirmed';
-          const change = usageChange(tool,product.data,args);
+          const change = usageChange(tool,product.data,args,defaultProfileId);
           if (change.cardId) receipt.cardId = change.cardId;
           onWrite?.(change);
         }
