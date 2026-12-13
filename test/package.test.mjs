@@ -138,6 +138,57 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
     }
   });
 
+  await t.test('external Codex reports use the installed client and project profile', async () => {
+    const thread=crypto.randomUUID(), turn=crypto.randomUUID(), profile=crypto.randomUUID(), override=crypto.randomUUID();
+    const sessions=join(temp,'sessions','2026','12','13');
+    await mkdir(sessions,{recursive:true});
+    const events=[
+      {type:'token_usage_record',payload:{thread_id:thread,turn_id:turn,response_id:'a',usage:{input_tokens:7,output_tokens:0}}},
+      {type:'event_msg',payload:{type:'task_complete',turn_id:turn}},
+    ];
+    await writeFile(join(sessions,'rollout-'+thread+'.jsonl'),events.map(event=>JSON.stringify(event)+'\n').join(''));
+    const reports=[];
+    const server=createServer(async(req,res)=>{
+      if(req.method!=='POST'){res.writeHead(405);res.end();return;}
+      let body='';for await(const chunk of req)body+=chunk;
+      const rpc=JSON.parse(body);
+      if(rpc.id===undefined){res.writeHead(202);res.end();return;}
+      let result;
+      if(rpc.method==='initialize')result={protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'usage',version:'1'}};
+      else if(rpc.method==='tools/list')result={tools:[{name:'report_codex_card_usage',inputSchema:{type:'object'}}]};
+      else {
+        reports.push({profile:req.headers['x-agent-profile-id'],...rpc.params});
+        result={content:[],structuredContent:{ok:true,data:{applied:reports.length===1}}};
+      }
+      res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result}));
+    });
+    server.listen(0,'127.0.0.1');await once(server,'listening');
+    try {
+      for(const client of ['claude-code','grok-bot','generic']){
+        const cwd=join(temp,'external '+client);
+        await mkdir(cwd);
+        await writeFile(join(cwd,'alternate.env'),selectedFile+'STEERCARDS_AGENT_PROFILE_ID='+profile+'\n');
+        const setup=json(await run(bin,['setup','--client',client,'--cwd',cwd,'--env-file','alternate.env',
+          '--url',`http://127.0.0.1:${server.address().port}/api/mcp`],{cwd}));
+        const script=join(setup.paths.skill,'scripts','codex-usage.mjs');
+        const report=async(...args)=>json(await run(process.execPath,['--',script,'report','51','--thread',thread,'--json',...args],
+          {cwd,env:{...env,CODEX_HOME:temp,CODEX_THREAD_ID:''}}));
+        assert.equal((await report()).client,client);
+        assert.equal((await report('--profile',override)).turns[0].applied,false);
+        const [first,second]=reports.slice(-2);
+        assert.equal(first.name,'report_codex_card_usage');
+        assert.equal(first.profile,profile);
+        assert.equal(second.profile,profile);
+        assert.deepEqual(first.arguments,{cardId:51,threadId:thread,turnId:turn,title:'Codex',revision:1,input:7,output:0,
+          partial:false,workItems:[{name:'카드 작업',input:7,output:0,partial:false}]});
+        assert.deepEqual(second.arguments,{...first.arguments,agentProfileId:override});
+        await assert.rejects(readdir(join(cwd,'.steercards','usage')),{code:'ENOENT'});
+      }
+      assert.equal(reports.length,6);
+    } finally { server.close(); }
+  });
+
   await t.test('packed setup accepts exact manual merges and preserves distinct local edits', async () => {
     const upgradeProject = join(temp, 'manual merge project'), oldSource = join(temp, 'previous skill');
     await mkdir(upgradeProject); await mkdir(join(oldSource, 'references'), { recursive: true });
@@ -158,6 +209,9 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
     const setupArgs = ['setup', '--client', 'cursor', '--cwd', upgradeProject];
     const report = json(await run(bin, setupArgs, { cwd: consumer }));
     assert.equal(report.status, 'updated');
+    for (const path of ['references/codex-usage.md', 'scripts/codex-usage.mjs']) {
+      assert.deepEqual(await readFile(join(report.paths.skill, path)), await readFile(join(installedRoot, 'skills', 'steercards', path)));
+    }
     assert.equal(report.paths.skills.steercards, report.paths.skill);
     assert.deepEqual(Object.keys(report.paths.skills), ['steercards']);
     assert.equal(report.version, manifest.version);
@@ -457,6 +511,7 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
       const files = unzipSync(await readFile(zip));
       assert.equal(strFromU8(files['steercards/references/cards.md']), await readFile(join(root, 'skills/steercards/references/cards.md'), 'utf8'));
       assert.match(strFromU8(files['steercards/SKILL.md']), /archive_cards/);
+      assert.match(strFromU8(files['steercards/references/codex-usage.md']), /--exec-json/);
     } finally {
       upstream.closeAllConnections();
       await new Promise(resolve => upstream.close(resolve));

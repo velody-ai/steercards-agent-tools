@@ -1,4 +1,6 @@
-import { createReadStream } from 'node:fs';
+import { parseArgs } from 'node:util';
+import { createInterface } from 'node:readline';
+import { createReadStream, readdirSync } from 'node:fs';
 import { mkdir, open, rename, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -125,12 +127,183 @@ export async function readRecords(path, offset, visit) {
   return offset;
 }
 
-function report(job, snapshot) {
-  const request = {cardId:job.cardId,threadId:job.thread,turnId:job.turn,title:job.title,agentProfileId:job.agentProfileId,...snapshot};
-  const data = execFileSync(process.execPath,['--',resolve('.steercards/cli/codex.mjs'),'call','report_codex_card_usage','--stdin'],
-    {input:JSON.stringify(request),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:20_000,maxBuffer:1024*1024});
-  const response = JSON.parse(data);
-  if (!(response.structuredContent ?? response).ok) throw Error('Card usage report was not accepted.');
+class ReportError extends Error {}
+
+const clients = ['codex','generic','claude-code','grok-bot','cursor','claude-desktop'];
+
+function resolveLauncher(requested, interactive=false) {
+  const dir = resolve('.steercards','cli');
+  const client = ['codex-app','codex-cli'].includes(requested) ? 'codex' : requested;
+  if (client !== undefined && !clients.includes(client)) throw new ReportError('Unknown --client. Choose '+clients.join(', ')+'.');
+  let files;
+  try { files = readdirSync(dir,{withFileTypes:true}).filter(entry=>entry.isFile()).map(entry=>entry.name); }
+  catch { throw new ReportError('Run project CLI setup in this directory first.'); }
+  const installed = clients.filter(name=>files.includes(name+'.mjs'));
+  const selected = name=>({client:name,path:join(dir,name+'.mjs')});
+  if (client) {
+    if (!installed.includes(client)) throw new ReportError('Run project CLI setup for '+client+' first.');
+    return selected(client);
+  }
+  if (interactive && installed.includes('codex')) return selected('codex');
+  const roots = {codex:'.agents',generic:'.agents','claude-code':'.claude','grok-bot':'.claude',cursor:'.cursor'};
+  const matches = installed.filter(name=>roots[name] && script===resolve(roots[name],'skills','steercards','scripts','codex-usage.mjs'));
+  if (matches.length===1) return selected(matches[0]);
+  if (installed.length===1) return selected(installed[0]);
+  if (!installed.length) throw new ReportError('Run project CLI setup in this directory first.');
+  throw new ReportError('Choose --client from '+installed.join(', ')+'.');
+}
+
+function invoke(launcher,args,input) {
+  let stdout, failed = false;
+  try {
+    stdout = execFileSync(process.execPath,['--',launcher,...args],
+      {input:JSON.stringify(input),encoding:'utf8',stdio:['pipe','pipe','pipe'],timeout:20_000,maxBuffer:1024*1024});
+  } catch (error) {
+    if (error.code==='ETIMEDOUT') throw new ReportError('Project CLI timed out. Retry the same command.');
+    // The CLI prints the product envelope on stdout even on a nonzero exit.
+    stdout = error.stdout;
+    failed = true;
+  }
+  let response, product;
+  try {
+    response = JSON.parse(stdout);
+    product = response.structuredContent ?? (response.content?.[0]?.type==='text' ? JSON.parse(response.content[0].text) : response);
+  } catch { throw new ReportError('Project CLI failed or returned invalid JSON. Check the project connection.'); }
+  if (product?.error?.code==='CODEX_USAGE_CONFLICT')
+    throw new ReportError('CODEX_USAGE_CONFLICT: Check previous card and work attribution before retrying.');
+  if (failed || response.isError || product?.ok!==true)
+    throw new ReportError(args[0]==='card' ? 'Card lookup failed. Check the key or supply a numeric ID.' : 'Card usage report was not accepted.');
+  return product.data;
+}
+
+function report(request, launcher) {
+  return invoke(launcher,['call','report_codex_card_usage','--stdin'],request);
+}
+
+function reportInteractive(job,snapshot) {
+  const launcher = resolveLauncher(undefined,true);
+  report({cardId:job.cardId,threadId:job.thread,turnId:job.turn,title:job.title,agentProfileId:job.agentProfileId,...snapshot},launcher.path);
+}
+
+function workName(label) {
+  const name = label.normalize('NFC').trim().replace(/\s+/gu,' ');
+  if (!name || name.length>64 || /[\u0000-\u001f\u007f]/u.test(name)) throw new ReportError('Use a short work name (1–64 characters).');
+  return name;
+}
+
+function reportOptions(args) {
+  const string = {type:'string'}, boolean = {type:'boolean'};
+  let parsed;
+  try {
+    parsed = parseArgs({args,allowPositionals:true,strict:true,tokens:true,options:{
+      thread:string,'exec-json':string,turn:string,'all-turns':boolean,title:string,work:string,
+      profile:string,client:string,'dry-run':boolean,json:boolean,
+    }});
+  } catch { throw new ReportError('Invalid report options. Check option names and values.'); }
+  const names = parsed.tokens.filter(t=>t.kind==='option').map(t=>t.name);
+  if (new Set(names).size!==names.length) throw new ReportError('Specify each report option only once.');
+  const {values:v,positionals:[card]} = parsed;
+  const numeric = /^\d+$/.test(card);
+  if (parsed.positionals.length!==1 || !(numeric ? validId(Number(card)) : /^[A-Za-z][A-Za-z0-9]*-[1-9]\d*$/.test(card)))
+    throw new ReportError('Expected a positive numeric card ID or card key such as SC-1549.');
+  if (!numeric && v['dry-run']) throw new ReportError('Use a numeric card ID for --dry-run. Card keys require a CLI lookup.');
+  if (v.turn!==undefined && (v['all-turns'] || !uuid.test(v.turn))) throw new ReportError('Use --turn UUID or --all-turns.');
+  if (v.profile!==undefined && (!uuid.test(v.profile) || v.profile!==v.profile.toLowerCase()))
+    throw new ReportError('Use a lowercase UUID for --profile.');
+  const title = v.title?.trim();
+  if (title!==undefined && (!title || title.length>160 || /[\u0000-\u001f\u007f]/u.test(title)))
+    throw new ReportError('Use a short title (1–160 characters).');
+  return {...v,card:numeric ? Number(card) : card,title,work:workName(v.work ?? '카드 작업')};
+}
+
+async function externalThread({thread,'exec-json':file}) {
+  if (thread!==undefined && !uuid.test(thread)) throw new ReportError('Expected --thread UUID.');
+  if (file!==undefined) {
+    let found;
+    try {
+      const lines = createInterface({input:createReadStream(file),crlfDelay:Infinity});
+      for await (const line of lines) {
+        if (!line.trim()) continue;
+        const event = JSON.parse(line);
+        if (event?.type!=='thread.started') continue;
+        if (typeof event.thread_id!=='string' || !uuid.test(event.thread_id)) throw new ReportError('Invalid thread.started thread ID.');
+        if ((found && found!==event.thread_id) || (thread && thread!==event.thread_id))
+          throw new ReportError('Conflicting thread IDs. Select one thread.');
+        found = event.thread_id;
+      }
+    } catch (error) {
+      if (error instanceof ReportError) throw error;
+      throw new ReportError('Cannot read --exec-json. Expected codex exec --json JSONL.');
+    }
+    if (!found) throw new ReportError('No thread.started event in --exec-json.');
+    return found;
+  }
+  if (!thread) throw new ReportError('Specify --thread UUID or --exec-json FILE.');
+  return thread;
+}
+
+async function historicalTurns(sessions,thread,options) {
+  const rollout = await findRollout(sessions,thread).catch(()=>{throw new ReportError('No readable rollout. Check CODEX_HOME and --thread.');});
+  const meters = new Map(), completed = new Set();
+  const offset = await readRecords(rollout,0,row=>{
+    const p = row?.payload, id = p?.turn_id;
+    if (typeof id!=='string' || !uuid.test(id) || (options.turn && options.turn!==id)) return;
+    if (row.type==='event_msg') {
+      if (p.type==='task_complete') completed.add(id);
+      if (p.type==='task_started') completed.delete(id);
+    }
+    if (row.type!=='token_usage_record' || p.thread_id!==thread) return;
+    if (!meters.has(id)) meters.set(id,turnMeter(thread,id));
+    meters.get(id).observe(row);
+  }).catch(()=>{throw new ReportError('Cannot read Codex rollout JSONL.');});
+  if (offset<(await stat(rollout)).size) console.error('Incomplete or newly appended rollout data skipped. Retry after writing finishes.');
+  if (!meters.size) throw new ReportError('No usage records for the selected thread or turn.');
+  if (meters.size>1 && !options['all-turns']) throw new ReportError('Multiple turns found. Specify --turn UUID or --all-turns.');
+  for (const id of meters.keys()) {
+    try { await stat(resolve('.steercards','usage',thread,id+'.json')); }
+    catch (error) { if (error.code==='ENOENT') continue; throw error; }
+    throw new ReportError('Interactive binding exists for '+id+'. Use the existing collector and flush.');
+  }
+  return {meters,completed};
+}
+
+async function reportExternal(args,sessions) {
+  const options = reportOptions(args);
+  const dryRun = !!options['dry-run'];
+  const threadId = await externalThread(options);
+  const {meters,completed} = await historicalTurns(sessions,threadId,options);
+  const title = options.title ?? await conversationTitle(join(sessions,'..','session_index.jsonl'),threadId,'Codex');
+  const launcher = resolveLauncher(options.client);
+  const cardId = typeof options.card==='number' ? options.card : invoke(launcher.path,['card',options.card])?.card?.id;
+  if (!validId(cardId)) throw new ReportError('Card lookup returned no valid numeric ID.');
+  const requests = Array.from(meters,([turnId,meter])=>{
+    const snapshot = meter.snapshot([{start:0,ids:[cardId],name:options.work}]);
+    if (snapshot.revision>2147483646 || [snapshot.input,snapshot.output].some(n=>n!==null && !Number.isSafeInteger(n)))
+      throw new ReportError('Usage totals or revision exceed the supported range.');
+    return {threadId,turnId,title,...(options.profile ? {agentProfileId:options.profile} : {}),...snapshot};
+  });
+  const turns = requests.map(request=>{
+    const {turnId,revision,input,output,partial} = request;
+    const turn = {turnId,revision,input,output,partial,completed:completed.has(turnId)};
+    if (dryRun) return {...turn,payload:request};
+    try {
+      const applied = report(request,launcher.path)?.applied;
+      if (typeof applied!=='boolean') throw new ReportError('Invalid usage response. Expected a boolean applied result.');
+      return {...turn,applied};
+    } catch (error) { return {...turn,error:reportMessage(error)}; }
+  });
+  const ok = turns.every(turn=>!turn.error);
+  const result = {ok,dryRun,cardId,threadId,client:launcher.client,turns};
+  if (options.json || dryRun) console.log(JSON.stringify(result,null,options.json ? 0 : 2));
+  else for (const turn of turns) {
+    const outcome = turn.error ?? (turn.applied ? 'applied' : 'no change');
+    console.log(turn.turnId+' revision '+turn.revision+' ('+(turn.input ?? '?')+' in, '+(turn.output ?? '?')+' out'+(turn.partial ? ', partial' : '')+'): '+outcome);
+  }
+  if (!ok) process.exitCode=1;
+}
+
+function reportMessage(error) {
+  return error instanceof ReportError ? error.message : 'Usage report failed. Check the rollout and project setup.';
 }
 
 const validId = id => Number.isSafeInteger(id) && id>0;
@@ -162,10 +335,9 @@ async function checkpoint({dir,rollout,sessions,thread,turn,action,arg,title,wor
   const label = action==='work' ? title : work;
   if (!auto && action==='bind' && (!title?.trim() || title.length>160)) throw Error('Expected a short conversation title.');
   if (action==='work' && !same) throw Error('Use bind to switch cards.');
-  const name = auto
+  const name = workName(auto
     ? ids.length>1 ? '공동 작업 (균등 배분)' : old.findLast(b=>b.ids.length===1 && b.ids[0]===ids[0])?.name ?? '카드 작업'
-    : (label ?? (action==='bind' ? '카드 작업' : '')).normalize('NFC').trim().replace(/\s+/gu,' ');
-  if (!name || name.length>64 || /[\u0000-\u001f\u007f]/u.test(name)) throw Error('Use a short work name (1–64 characters).');
+    : label ?? (action==='bind' ? '카드 작업' : ''));
   if (same && action==='bind' && last.name!==name && !last.auto) throw Error('Use work CARD_ID "name" to change work.');
   if (!job) {
     job = {cardId:ids[0],thread,turn,title:await conversationTitle(join(sessions,'..','session_index.jsonl'),thread,auto?'Codex':title.trim())};
@@ -219,10 +391,11 @@ async function withLock(path,run) {
 
 async function run() {
   const [action,arg,title,work] = process.argv.slice(2);
+  const sessions = join(process.env.CODEX_HOME || join(homedir(),'.codex'),'sessions');
+  if (action==='report') return reportExternal(process.argv.slice(3),sessions);
   const thread = process.env.CODEX_THREAD_ID;
   if (!thread || !uuid.test(thread)) throw Error('Run this command inside the assigned Codex conversation.');
   const dir = resolve('.steercards','usage',thread);
-  const sessions = join(process.env.CODEX_HOME || join(homedir(),'.codex'),'sessions');
   const rollout = await findRollout(sessions,thread);
   if (action === 'bind' || action === 'work' || action === 'change') {
     const finder = turnMeter(thread);
@@ -237,7 +410,7 @@ async function run() {
     const pending = join(dir,turn+'.pending');
     let initialError;
     if (action==='bind' && meter.snapshot().revision) {
-      try { report(job,meter.snapshot(boundaries(job))); } catch (error) { initialError = error; }
+      try { reportInteractive(job,meter.snapshot(boundaries(job))); } catch (error) { initialError = error; }
     }
     if (action!=='work') await writeFile(join(dir,'flush'),String(Date.now()),{mode:0o600});
     for (const file of await readdir(dir)) {
@@ -300,7 +473,7 @@ async function run() {
           }
           return state;
         });
-        report(current,meter.snapshot(boundaries(current)));
+        reportInteractive(current,meter.snapshot(boundaries(current)));
         sent = snapshot.revision;
         await unlink(join(dir,arg+'.pending')).catch(()=>{});
       } catch {
@@ -315,6 +488,10 @@ async function run() {
 
 if (process.argv[1] && resolve(process.argv[1]) === script) run().catch(error=>{
   // CLI errors can include command arguments. Only expose our own bounded messages.
-  console.error(error.status !== undefined || error.stderr ? 'Token report failed. Retry bind with the same card.' : error.message);
+  if (process.argv[2]==='report') {
+    const message = reportMessage(error);
+    if (process.argv.includes('--json')) console.log(JSON.stringify({ok:false,error:message}));
+    else console.error(message);
+  } else console.error(error.status !== undefined || error.stderr ? 'Token report failed. Retry bind with the same card.' : error.message);
   process.exitCode=1;
 });

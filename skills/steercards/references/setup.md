@@ -10,6 +10,8 @@ Only the project `.env` supports automatic profile edits. For a custom file, set
 
 To preview a migration, run the chosen exact npm version with `setup --client CLIENT --cwd . --dry-run`. Setup removes unmodified owned project server entries and reports any manual review in nextSteps. Back up customized skills before merging. Shared desktop or manually configured entries require individual review. Use CLI commands from a host with a project shell. A project launcher checks for optional updates on first use and periodically afterward. Run the suggested exact version only after the user chooses to update.
 
+For [external Codex usage](codex-usage.md), run the installed script from the project root. It prefers a unique launcher matching its skill directory, then the only installed project launcher. Codex and generic share `.agents`, and Claude Code and Grok Bot share `.claude`. Use `report ... --client CLIENT` to choose between them. Interactive tracking prefers `codex.mjs`.
+
 ## Grok Bot과 Others (기타)
 
 - Grok Bot은 `--client grok-bot`으로 설치합니다. Grok Bot이 읽을 수 있는 `.claude/skills/steercards`에 스킬을 설치합니다. 프로젝트에서 `node -- .steercards/cli/grok-bot.mjs doctor --connect`로 확인합니다.

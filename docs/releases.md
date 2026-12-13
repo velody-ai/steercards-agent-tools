@@ -2,6 +2,13 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.12.0 외부 Codex 사용량 보고 (SC-1549)
+
+- 다른 에이전트가 실행한 Codex 작업도 `codex-usage.mjs report SC-1549 --exec-json FILE --json`으로 카드에 보고할 수 있습니다. `--thread`로 대화를 직접 지정하고 `--turn` 또는 `--all-turns`로 보고할 범위를 선택합니다.
+- 설치된 프로젝트 CLI와 기본 프로필을 사용합니다. `--client`로 실행할 CLI를 선택하고 `--profile`로 이번 보고에만 다른 프로필을 지정할 수 있습니다. 숫자 카드 ID와 `--dry-run`으로 전송 전에 내용을 확인하세요.
+- 같은 사용량을 다시 보고해도 중복 집계하지 않습니다. 일부 턴이 실패하면 턴별 결과와 기존 카드 배분을 확인하세요.
+- npm에 0.12.0을 게시하고 설치 및 외부 사용량 보고를 검증한 뒤 앱 연결 가이드의 설치 버전을 갱신합니다.
+
 ## 0.11.0 프로젝트 기본 에이전트 프로필 (SC-1547)
 
 - 프로젝트 CLI에서 `profile show`, `profile set @builder --workspace 42`, `profile clear`로 기본 프로필을 관리합니다. 설치 시 `--agent-profile`로도 지정할 수 있습니다.

@@ -7,7 +7,7 @@ Access Steercards from a project shell with Node.js 22 or later. Use the Agent c
 Store `STEERCARDS_AGENT_KEY` in the project environment or its gitignored `.env`. From the project directory run:
 
 ```sh
-npx -y -- @steercards/agent-tools@0.11.0 setup --client codex --cwd .
+npx -y -- @steercards/agent-tools@0.12.0 setup --client codex --cwd .
 node -- .steercards/cli/codex.mjs doctor --connect
 node -- .steercards/cli/codex.mjs call list_workspaces
 ```
@@ -48,8 +48,8 @@ Grok Bot은 기존에 읽을 수 있는 Claude Code 스킬 경로를 사용합�
 이미 키가 있다면 프로젝트에서 해당 명령 하나만 실행하고 위 표의 명령으로 연결을 확인하세요. 아래 명령은 `.env`를 변경하지 않습니다.
 
 ```sh
-npx -y -- @steercards/agent-tools@0.11.0 setup --client grok-bot --cwd .
-npx -y -- @steercards/agent-tools@0.11.0 setup --client generic --cwd .
+npx -y -- @steercards/agent-tools@0.12.0 setup --client grok-bot --cwd .
+npx -y -- @steercards/agent-tools@0.12.0 setup --client generic --cwd .
 ```
 
 ## Read and update cards
@@ -66,6 +66,13 @@ The project launcher selects its saved file key and endpoint before inherited sh
 
 The project Codex launcher starts tracking on an explicit bind, workflow status change or work badge update. It reads local Codex usage records for the current thread and shares the conversation title, thread and turn IDs, work names and input/output totals with the cards' workspace. Each response counts once. A batch changing several cards together splits shared counts evenly with an explicit label. For separate attribution, bind each card before working on it. Updates are requested on progress and completion as well as once a minute while totals change. Use one workspace and profile per turn.
 
+For a separate Codex run, capture `codex exec --json` output privately and report from the project with the original local sessions. This example uses Claude Code.
+
+```sh
+node -- .claude/skills/steercards/scripts/codex-usage.mjs report SC-1549 --exec-json codex-output.jsonl --work QA --json
+```
+
+Use `--turn UUID` on a resumed thread or `--all-turns` when every turn belongs to the same card. Skip turns already tracked interactively. See [external Codex usage](skills/steercards/references/codex-usage.md) for numeric ID previews, launcher selection and safe retries.
 
 Use the ordinary CLI for individual reads and writes. Starting with 0.5.0, use `code --board ID` for repeated or dependent operations on one board. Add `--write` for mutations. One program reuses one connection and returns the data you select. See the [Code Mode guide](skills/steercards/references/code-mode.md).
 
