@@ -1,5 +1,11 @@
 # Working on a card
 
+## Keep Codex usage current
+
+Bind the current card before doing its work, including on a return to an earlier card. Change the name with `work` only when the task changes. Check the CLI for usage warnings when moving a card, updating its badge, recording progress or finishing. Do not repeat a successful card write to retry usage reporting.
+
+One watcher per turn counts each response once. It sends changed counts on card updates, periodically and at turn end. Separate status updates for independent cards. A single Code Mode batch that changes several cards together shares the response across them under “공동 작업 (균등 배분)”. Select one card again before individual work resumes. Keep different workspaces or profiles in separate turns.
+
 ## Keep card work visible
 
 For actual work on a card, use its agent-status badge throughout the attempt. This is part of the default work flow, even when claims or run tracking are not needed. Discover and describe `set_agent_status` / `clear_agent_status` for the current inputs.

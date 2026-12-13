@@ -1,6 +1,6 @@
 #!/usr/bin/env -S node --
 import { parseArgs } from 'node:util';
-import { readFile, writeFile } from 'node:fs/promises';
+import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { loadConfig } from './config.js';
@@ -12,14 +12,7 @@ import { startServer } from './server.js';
 import { clientConfig, installSkill, exportSkill, packageInfo } from './install.js';
 import { setup } from './setup.js';
 import { setupWithCode } from './setup-with-code.js';
-
-const usageFlushTools = new Set(['update_card','set_card_property_value','move_card','archive_card','restore_card','link_cards','unlink_cards','set_agent_status','clear_agent_status','finish_agent_run','submit_completion_report']);
-async function signalUsage(cwd: string) {
-  const thread = process.env.CODEX_THREAD_ID;
-  if (!thread || !/^[0-9a-f]{8}(?:-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i.test(thread)) return;
-  // The binding creates this directory. A session without a collector needs no setup.
-  await writeFile(resolve(cwd,'.steercards','usage',thread,'flush'),String(Date.now()),{mode:0o600}).catch(()=>{});
-}
+import { type Change, usageChange, signalUsage } from './usage.js';
 
 const help = `Steercards agent tools ${packageInfo.version}
 
@@ -270,8 +263,10 @@ async function main() {
   try {
     if (program !== undefined && signal) {
       const { runCode } = await import('./code-mode.js');
-      const report = await runCode(program, runtime, Number(values.board), Boolean(values.write), signal);
-      if (report.writes.some(write=>write.outcome === 'confirmed' && usageFlushTools.has(write.tool))) await signalUsage(config.cwd);
+      const changes:Change[] = [];
+      const report = await runCode(program, runtime, Number(values.board), Boolean(values.write), signal,
+        change=>changes.push(change));
+      await signalUsage(config.cwd, changes);
       output(report);
       if (!report.ok) process.exitCode = 1;
       return;
@@ -295,7 +290,13 @@ async function main() {
       return;
     }
     const result = await runtime.callTool(command === 'explore' ? 'explore_cards' : name, args);
-    if (command === 'call' && usageFlushTools.has(name!) && !isFailure(result)) await signalUsage(config.cwd);
+    if (command === 'call' && !isFailure(result)) {
+      let product = result.structuredContent;
+      if (!product && result.content[0]?.type==='text') {
+        try { product = JSON.parse(result.content[0].text); } catch { /* No confirmed product result. */ }
+      }
+      if (product?.ok===true) await signalUsage(config.cwd,[usageChange(name!,product.data,args)]);
+    }
     output(result);
     if (isFailure(result)) process.exitCode = 1;
   } finally { await runtime.close(); }

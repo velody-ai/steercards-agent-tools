@@ -1,3 +1,4 @@
+import { usageChange, type Change } from './usage.js';
 import variant from '@jitl/quickjs-singlefile-cjs-release-asyncify';
 import { newQuickJSAsyncWASMModuleFromVariant } from 'quickjs-emscripten-core';
 import type { Runtime } from './runtime.js';
@@ -7,7 +8,7 @@ const reads = new Set(['get_board', 'get_card', 'get_card_context', 'list_commen
 const writes = new Set(['create_card', 'update_card', 'add_comment', 'set_card_property_value', 'archive_card', 'restore_card', 'set_agent_status', 'clear_agent_status']);
 type WriteReceipt = { tool: string; cardId?: number; outcome: 'confirmed' | 'unconfirmed' };
 
-export async function runCode(source: string, runtime: Pick<Runtime, 'callTool'>, boardId: number, allowWrite: boolean, signal: AbortSignal) {
+export async function runCode(source: string, runtime: Pick<Runtime, 'callTool'>, boardId: number, allowWrite: boolean, signal: AbortSignal, onWrite?: (change:Change)=>void) {
   if (Buffer.byteLength(source) > 16384) throw new Error('Program exceeds 16 KiB.');
   const module = await newQuickJSAsyncWASMModuleFromVariant(variant.default);
   const vm = module.newContext();
@@ -46,7 +47,9 @@ export async function runCode(source: string, runtime: Pick<Runtime, 'callTool'>
         }
         if (writing) {
           receipt.outcome = 'confirmed';
-          if (Number.isSafeInteger(product.data?.card?.id)) receipt.cardId = product.data.card.id;
+          const change = usageChange(tool,product.data,args);
+          if (change.cardId) receipt.cardId = change.cardId;
+          onWrite?.(change);
         }
         if (product.data?.nextCursor || product.data?.complete === false) complete = false;
         const result = JSON.stringify(product.data);

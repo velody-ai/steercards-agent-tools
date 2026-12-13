@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import { spawn } from 'node:child_process';
-import { mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
+import { appendFile, mkdtemp, mkdir, readFile, readdir, realpath, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { delimiter, dirname, join } from 'node:path';
 import { fileURLToPath, pathToFileURL } from 'node:url';
@@ -76,6 +76,67 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
   const doctor = ['doctor', '--cwd', project];
 
   assert.equal((await run(bin, ['--version'], { cwd: consumer })).stdout.trim(), manifest.version);
+
+  await t.test('installed Codex launcher starts usage tracking and follows confirmed status changes',async()=>{
+    const cwd=join(temp,'Codex tracking'), thread=crypto.randomUUID(), turn=crypto.randomUUID();
+    const sessions=join(cwd,'sessions','2026','12','13');
+    const rollout=join(sessions,'rollout-'+thread+'.jsonl');
+    await mkdir(sessions,{recursive:true});
+    await writeFile(join(cwd,'.env'),defaultFile);
+    const emit=(type,payload)=>appendFile(rollout, JSON.stringify({type,payload:{thread_id:thread,turn_id:turn,...payload}})+'\n');
+    const usage=n=>emit('token_usage_record',{response_id:String(n),usage:{input_tokens:n,output_tokens:1}});
+    const reports=[];
+    const server=createServer(async(req,res)=>{
+      if(req.method!=='POST'){res.writeHead(405);res.end();return;}
+      let body='';for await(const chunk of req)body+=chunk;
+      const rpc=JSON.parse(body);
+      if(rpc.id===undefined){res.writeHead(202);res.end();return;}
+      const tools=['start_card','submit_card','set_card_property_value','report_codex_card_usage'];
+      let result;
+      if(rpc.method==='initialize')result={protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'usage',version:'1'}};
+      else if(rpc.method==='tools/list')result={tools:tools.map(name=>({name,inputSchema:{type:'object'}}))};
+      else {
+        const {name,arguments:args}=rpc.params;
+        if(name==='report_codex_card_usage')reports.push(args);
+        const id=args.cardId ?? 51;
+        result={content:[],structuredContent:id===99 ? {ok:false,error:{code:'DENIED'}}
+          : {ok:true,data:{card:{id},statusChanged:args.value!==0}}};
+      }
+      res.setHeader('Content-Type','application/json');
+      res.end(JSON.stringify({jsonrpc:'2.0',id:rpc.id,result}));
+    });
+    server.listen(0,'127.0.0.1');await once(server,'listening');
+    try{
+      const setup=json(await run(bin,['setup','--client','codex','--cwd',cwd,'--url',`http://127.0.0.1:${server.address().port}/api/mcp`],{cwd}));
+      const cli=(args,input)=>run(process.execPath,['--',setup.cliPath,...args],{cwd,input,env:{...env,CODEX_THREAD_ID:thread,CODEX_HOME:cwd}});
+      const call=(name,args)=>cli(['call',name,'--stdin'],JSON.stringify(args));
+      const reported=async rev=>{
+        for(let n=0;n<100;n++){
+          const report=reports.find(r=>r.revision===rev);
+          if(report)return report;
+          await new Promise(resolve=>setTimeout(resolve,100));
+        }
+        assert.fail('No usage report at revision '+rev);
+      };
+      await emit('event_msg',{type:'task_started'});await usage(1);
+      json(await call('set_card_property_value',{cardId:50,value:0}));
+      assert.equal((await call('start_card',{cardId:99})).status,1);
+      await assert.rejects(readFile(join(cwd,'.steercards','usage',thread,turn+'.json')),{code:'ENOENT'});
+      json(await call('start_card',{card:'SC-51'}));
+      assert.equal((await reported(1)).cardId,51);
+      await usage(2);
+      const partial=await cli(['code','--board','19','--write'],
+        "call('set_card_property_value',{cardId:52,value:1});return call('set_card_property_value',{cardId:99,value:1});");
+      assert.equal(partial.status,1);
+      assert.deepEqual((await reported(2)).allocations.map(a=>a.cardId),[51,52]);
+      await usage(3);
+      json(await call('submit_card',{cardId:51}));
+      assert.deepEqual((await reported(3)).allocations.map(a=>a.input),[4,2]);
+    }finally{
+      await emit('event_msg',{type:'task_complete'});
+      server.close();
+    }
+  });
 
   await t.test('packed setup accepts exact manual merges and preserves distinct local edits', async () => {
     const upgradeProject = join(temp, 'manual merge project'), oldSource = join(temp, 'previous skill');

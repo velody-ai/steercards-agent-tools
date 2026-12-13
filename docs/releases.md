@@ -2,6 +2,12 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.9.0 Codex 여러 카드 사용량
+
+- 진행 상태 또는 작업 배지를 변경하면 Codex 프로젝트 CLI가 추적을 시작하거나 해당 카드로 전환합니다. 댓글과 본문 변경, 인계 및 종료 시에도 갱신을 요청합니다.
+- 같은 워크스페이스에서 한 턴에 여러 카드를 작업할 수 있습니다. 한 번에 여러 카드의 상태를 함께 변경한 구간은 공동 작업으로 표시하고 균등 배분합니다.
+- 서버의 다중 카드 보고와 DB 변경을 먼저 적용한 후 패키지를 게시하고, 기존 설치는 프로젝트에서 setup을 다시 실행해 갱신합니다.
+
 ## 0.8.0 카드 HTML 아티팩트
 
 - 프로젝트 스킬, MCP 가이드와 Desktop ZIP에 HTML·JS·CSS 묶음 예시와 이미지 업로드 절차를 담았습니다.
