@@ -59,3 +59,57 @@ test('bound turns flush on card changes and completion, deduplicate responses an
     assert.equal(all.at(-1).partial,false);
   } finally { await rm(root,{recursive:true,force:true}); }
 });
+
+test('automatic transitions allocate each response once across A, B, A and a shared batch',async()=>{
+  const root=await mkdtemp(join(tmpdir(),'card-multi-'));
+  const script=fileURLToPath(new URL('../skills/steercards/scripts/codex-usage.mjs',import.meta.url));
+  const thread=randomUUID(), turn=randomUUID(), profile=randomUUID();
+  const sessions=join(root,'sessions','2026','12','13'), file=join(sessions,'rollout-test-'+thread+'.jsonl');
+  const env={...process.env,CODEX_THREAD_ID:thread,CODEX_HOME:root};
+  const run=(...args:string[])=>execFileSync(process.execPath,[script,...args],{cwd:root,env,stdio:'pipe'});
+  const emit=(type:string,payload:object)=>appendFile(file,JSON.stringify({type,payload:{thread_id:thread,turn_id:turn,...payload}})+'\n');
+  const usage=(response_id:string,input_tokens:number,output_tokens:number)=>emit('token_usage_record',{response_id,usage:{input_tokens,output_tokens}});
+  const reports=join(root,'reports.jsonl');
+  async function next(revision:number) {
+    const end=Date.now()+12000;
+    while(Date.now()<end){
+      const lines=(await readFile(reports,'utf8')).trim().split('\n').filter(Boolean);
+      const row=lines.map(line=>JSON.parse(line)).find(r=>r.revision===revision);
+      if(row) return row;
+      await delay(100);
+    }
+    assert.fail('Missing revision '+revision);
+  }
+  try {
+    await mkdir(sessions,{recursive:true});await mkdir(join(root,'.steercards','cli'),{recursive:true});
+    await writeFile(reports,'');
+    await writeFile(join(root,'.steercards','cli','codex.mjs'),`import {appendFileSync,readFileSync} from 'node:fs';
+      appendFileSync('reports.jsonl',readFileSync(0,'utf8')+'\\n');
+      console.log(JSON.stringify({structuredContent:{ok:true}}));`);
+    await emit('event_msg',{type:'task_started'});
+    await usage('a',10,1);
+    run('change','','flush',profile);
+    assert.equal(await readFile(reports,'utf8'),'');
+    run('change','101','select',profile);
+    assert.equal((await next(1)).cardId,101);
+    await usage('b',7,3);await usage('b',7,3);
+    run('change','102','select',profile);
+    const second=await next(2);
+    assert.equal(second.agentProfileId,profile);
+    assert.deepEqual(second.allocations.map((s:any)=>[s.cardId,s.input,s.output]),[[101,10,1],[102,7,3]]);
+    run('bind','101','복귀','QA');
+    await usage('qa',5,1);
+    run('change','','flush',profile);
+    assert.deepEqual((await next(3)).allocations[0].workItems.map((s:any)=>s.name),['카드 작업','QA']);
+    await usage('shared',9,4);
+    run('change','102,101,102','select',profile);
+    const batch=await next(4);
+    assert.deepEqual(batch.allocations.map((s:any)=>[s.cardId,s.input,s.output]),[[101,20,4],[102,11,5]]);
+    assert.equal(batch.input,31);assert.equal(batch.output,9);
+    assert.ok(batch.allocations.every((s:any)=>s.workItems.at(-1).name==='공동 작업 (균등 배분)'));
+    assert.throws(()=>run('change','103','select',randomUUID()));
+    run('change','102','select',profile);
+    await usage('last',4,2);await emit('event_msg',{type:'task_complete'});
+    assert.deepEqual((await next(5)).allocations.map((s:any)=>s.input),[20,15]);
+  } finally {await rm(root,{recursive:true,force:true});}
+});
