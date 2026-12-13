@@ -16,11 +16,29 @@ export function selectedSkill(value = 'steercards'): SkillName {
   return value as SkillName;
 }
 
-export const clients = ['claude-code', 'codex', 'codex-app', 'codex-cli', 'cursor', 'claude-desktop'] as const;
+export const clients = ['claude-code', 'codex', 'codex-app', 'codex-cli', 'cursor', 'claude-desktop', 'grok-bot', 'generic'] as const;
 export type Client = typeof clients[number];
+
+export function isShellClient(client: string): boolean {
+  return client === 'grok-bot' || client === 'generic';
+}
+
+export function skillDirectory(client: string): string {
+  switch (client) {
+    case 'claude-code':
+    case 'grok-bot': return '.claude';
+    case 'codex':
+    case 'codex-cli':
+    case 'codex-app':
+    case 'generic': return '.agents';
+    case 'cursor': return '.cursor';
+    default: throw new Error('For Claude Desktop use skill export and upload the ZIP, or read steercards_get_guide through MCP.');
+  }
+}
 
 export function clientConfig(client: string, options: { cwd?: string; local?: boolean; mode?: string; url?: string; envFile?: string; runtimePath?: string } = {}): string {
   if (!clients.includes(client as Client)) throw new Error(`Unknown client. Choose ${clients.join(', ')}.`);
+  if (isShellClient(client)) throw new Error(`Use setup --client ${client} for the project CLI. This client has no MCP configuration.`);
   const mode = options.mode ?? 'compact';
   if (!['compact', 'full'].includes(mode)) throw new Error('Mode must be compact or full.');
   const cwd = resolve(options.cwd ?? process.cwd());
@@ -64,9 +82,7 @@ async function assertNoSymlink(path: string): Promise<void> {
 
 export async function installSkill(options: { client: string; cwd?: string; global?: boolean; home?: string; source?: string; skill?: string }): Promise<{ path: string; status: 'installed' | 'unchanged' }> {
   const skill = selectedSkill(options.skill);
-  const dirs: Record<string, string> = { 'claude-code': '.claude', codex: '.agents', 'codex-cli': '.agents', 'codex-app': '.agents', cursor: '.cursor' };
-  const dir = dirs[options.client];
-  if (!dir) throw new Error('For Claude Desktop use skill export and upload the ZIP, or read steercards_get_guide through MCP.');
+  const dir = skillDirectory(options.client);
   const base = options.global ? (options.home ?? homedir()) : resolve(options.cwd ?? process.cwd());
   const target = join(base, dir, 'skills', skill);
   await assertNoSymlink(target);

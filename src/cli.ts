@@ -9,7 +9,7 @@ import { readCards } from './card-commands.js';
 import { projectUpdateNotice, checkForUpdate, legacyLauncherNotice } from './update-notice.js';
 import { pinnedRuntime } from './package.js';
 import { startServer } from './server.js';
-import { clientConfig, installSkill, exportSkill, packageInfo } from './install.js';
+import { clients, clientConfig, installSkill, exportSkill, packageInfo } from './install.js';
 import { setup } from './setup.js';
 import { setupWithCode } from './setup-with-code.js';
 import { type Change, usageChange, signalUsage } from './usage.js';
@@ -34,7 +34,8 @@ steercards skill export --output PATH.zip [--skill steercards]
 Connection options: --cwd PATH --env-file PATH --url URL
 Default .env: exactly --cwd/.env (otherwise current directory).
 Environment: STEERCARDS_AGENT_KEY, optional STEERCARDS_MCP_URL.
-Clients: claude-code, codex, codex-app, codex-cli, cursor, claude-desktop.
+Clients: ${clients.join(', ')}.
+Grok Bot (grok-bot) and Others (기타, generic) use the project CLI without MCP configuration.
 setup installs the project CLI and skill. Use the cliPath returned by setup.
 Shell access and Node.js 22+ are required. CLI data commands print JSON.
 search uses workspace-wide title and body search. Results at the limit may be partial.
@@ -148,13 +149,13 @@ async function main() {
     if (values.local && values.npx) throw new Error('Choose only one of --local or --npx.');
     let client = values.client;
     if (!client) {
-      if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error('Noninteractive setup requires --client: codex, claude-code, cursor, or claude-desktop.');
-      const choices = ['codex', 'claude-code', 'cursor', 'claude-desktop'];
+      if (!process.stdin.isTTY || !process.stderr.isTTY) throw new Error(`Noninteractive setup requires --client: ${clients.join(', ')}.`);
+      const choices = ['codex', 'claude-code', 'cursor', 'claude-desktop', 'grok-bot', 'generic'];
       const prompt = createInterface({ input: process.stdin, output: process.stderr });
       try {
-        process.stderr.write('Choose a client:\n1. Codex app / CLI\n2. Claude Code\n3. Cursor\n4. Claude Desktop\n');
-        const answer = (await prompt.question('Client [1-4 or name]: ')).trim();
-        client = /^[1-4]$/.test(answer) ? choices[Number(answer) - 1] : answer;
+        process.stderr.write('Choose a client:\n1. Codex app / CLI\n2. Claude Code\n3. Cursor\n4. Claude Desktop\n5. Grok Bot (grok-bot)\n6. Others (기타) (generic)\n');
+        const answer = (await prompt.question('Client [1-6 or name]: ')).trim();
+        client = /^[1-6]$/.test(answer) ? choices[Number(answer) - 1] : answer;
       } finally { prompt.close(); }
       if (!client) throw new Error('No client selected. Nothing was installed.');
     }

@@ -2,6 +2,12 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.10.0 Grok Bot과 Others (기타) 연결 (SC-1546)
+
+- Grok Bot은 `grok-bot`, 목록에 없는 셸 환경은 `generic`으로 설치합니다. 각각 `.claude/skills/steercards`와 `.agents/skills/steercards`에 스킬을 설치하고 `.steercards/cli/<client>.mjs`를 제공합니다.
+- 두 클라이언트는 MCP 설정 파일을 관리하지 않으므로 설치 결과에 `paths.config`가 없습니다. 일회용 코드로 설치하면 프로젝트 키 저장, Git 제외, 연결 확인을 수행합니다.
+- npm에 0.10.0을 게시하고 두 ID의 설치와 연결을 검증한 뒤 앱의 연결 가이드 변경을 병합합니다.
+
 ## 0.9.0 Codex 여러 카드 사용량
 
 - 진행 상태 또는 작업 배지를 변경하면 Codex 프로젝트 CLI가 추적을 시작하거나 해당 카드로 전환합니다. 댓글과 본문 변경, 인계 및 종료 시에도 갱신을 요청합니다.

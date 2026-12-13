@@ -21,6 +21,9 @@ test('CLI help, version and config do not require credentials', async () => {
   const help = cli(['--help']);
   assert.equal(help.status, 0);
   assert.match(help.stdout, /--env-file/);
+  assert.match(help.stdout, /grok-bot, generic/);
+  const missing = cli(['setup']);
+  assert.match(missing.stderr, /requires --client: .*grok-bot, generic/);
   const config = cli(['config', 'claude-desktop', '--local']);
   assert.equal(config.status, 0);
   assert.equal(JSON.parse(config.stdout).mcpServers.steercards.command, process.execPath);

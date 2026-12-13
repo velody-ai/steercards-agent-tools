@@ -16,8 +16,10 @@ async function fixture(t: { after: (cb: () => Promise<void>) => void }) {
   return { root, source };
 }
 
+const mcpClients = clients.filter(client => client !== 'grok-bot' && client !== 'generic');
+
 test('every client config pins project and mode without reading dotenv', () => {
-  for (const client of clients) {
+  for (const client of mcpClients) {
     const config = clientConfig(client, { cwd: join(tmpdir(), 'project with spaces'), local: true, mode: 'full' });
     assert.ok(config.includes('serve'));
     assert.ok(config.includes('--cwd'));
@@ -36,7 +38,7 @@ test('every client config pins project and mode without reading dotenv', () => {
 });
 
 test('unmanaged config snippets name the exact installer version', () => {
-  for (const client of clients) {
+  for (const client of mcpClients) {
     const generated = clientConfig(client);
     assert.ok(generated.includes(`@steercards/agent-tools@${packageInfo.version}`));
     assert.ok(!generated.includes('@latest'));
@@ -57,7 +59,7 @@ test('skill installation preserves existing content and supports idempotent rein
 
 test('global and client-specific installs target correct directories', async t => {
   const { root, source } = await fixture(t);
-  for (const [client, dir] of [['claude-code', '.claude'], ['cursor', '.cursor'], ['codex-app', '.agents']]) {
+  for (const [client, dir] of [['claude-code', '.claude'], ['cursor', '.cursor'], ['codex-app', '.agents'], ['grok-bot', '.claude'], ['generic', '.agents']]) {
     const result = await installSkill({ client, source, global: true, home: root });
     assert.equal(result.path, join(root, dir, 'skills', 'steercards'));
   }
