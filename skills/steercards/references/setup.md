@@ -4,6 +4,10 @@ Open the intended project in a shell-enabled session. Follow the Steercards Agen
 
 When the installer returns `confirmation-required`, ask its question and wait for the user to select keep or replace. On success use `setup.cliPath` immediately. If a code may have been consumed, inspect whether the key was saved without printing it. Preserve saved credentials, rerun plain setup, and run `doctor --connect`. Check code status before requesting another code. Preserve reused keys.
 
+To choose a default, append `--agent-profile @builder --workspace 42` or `--agent-profile UUID` to setup. Plain setup uses an existing project `.env` key for this option. Code setup uses the saved or kept key, including with `--keep-agent-key`. Without the option, setup preserves the profile and code setup checks it with the resulting key. Dry runs skip verification and writes. If selection fails after redemption, keep the key and use `profile set` followed by `doctor --connect` without replaying the code.
+
+Only the project `.env` supports automatic profile edits. For a custom file, set `STEERCARDS_AGENT_PROFILE_ID` to a lowercase UUID there. The launcher ignores a shell profile when using a project key. Ordinary CLI and stdio `serve` prefer the shell variable. Restart running bridges after changes.
+
 To preview a migration, run the chosen exact npm version with `setup --client CLIENT --cwd . --dry-run`. Setup removes unmodified owned project server entries and reports any manual review in nextSteps. Back up customized skills before merging. Shared desktop or manually configured entries require individual review. Use CLI commands from a host with a project shell. A project launcher checks for optional updates on first use and periodically afterward. Run the suggested exact version only after the user chooses to update.
 
 ## Grok Bot과 Others (기타)

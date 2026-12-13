@@ -128,3 +128,25 @@ test('credential paths refuse symlinks before writing', async t => {
   await assert.rejects(prepareProjectCredentials({ cwd }), /symbolic link/);
   assert.equal(await readFile(target, 'utf8'), 'OTHER=untouched\n');
 });
+
+test('profile changes preserve comments, multiline values, BOM, key and CRLF under the same lock', async t => {
+  const { cwd } = await fixture(t);
+  const file = join(cwd, '.env');
+  const id = '550e8400-e29b-41d4-a716-446655440000';
+  const name = 'STEERCARDS_AGENT_PROFILE_ID';
+  const original = `\uFEFFOTHER="first\r\n${name}=ignored\r\nlast"\r\nSTEERCARDS_AGENT_KEY='${token}' # kept\r\nexport ${name}="bad" # note\r\nEND=1`;
+  await writeFile(file, original);
+  const plan = await prepareProjectCredentials({ cwd });
+  try {
+    await plan.saveProfile(id);
+    assert.equal(await readFile(file, 'utf8'), original.replace('"bad"', id));
+    if (process.platform !== 'win32') assert.equal((await lstat(file)).mode & 0o777, 0o600);
+    await plan.saveProfile(null);
+    assert.equal(await readFile(file, 'utf8'), original.replace(`export ${name}="bad"`, ''));
+    await writeFile(file, original + `\r\n${name}=another`);
+    await assert.rejects(plan.saveProfile(id), /changed during setup/);
+  } finally { await plan.close(); }
+  const duplicate = await prepareProjectCredentials({ cwd });
+  try { await assert.rejects(duplicate.saveProfile(null), /duplicate/); }
+  finally { await duplicate.close(); }
+});

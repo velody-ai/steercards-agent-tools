@@ -7,7 +7,7 @@ Access Steercards from a project shell with Node.js 22 or later. Use the Agent c
 Store `STEERCARDS_AGENT_KEY` in the project environment or its gitignored `.env`. From the project directory run:
 
 ```sh
-npx -y -- @steercards/agent-tools@0.10.0 setup --client codex --cwd .
+npx -y -- @steercards/agent-tools@0.11.0 setup --client codex --cwd .
 node -- .steercards/cli/codex.mjs doctor --connect
 node -- .steercards/cli/codex.mjs call list_workspaces
 ```
@@ -15,6 +15,22 @@ node -- .steercards/cli/codex.mjs call list_workspaces
 For Claude Code and Cursor select `claude-code` or `cursor` and use the returned `cliPath`. A shell-enabled project session can use the installed CLI immediately. Shell-less chat sessions cannot execute it.
 
 See the [artifact guide](skills/steercards/references/files.md) for private HTML bundles, public links and selection drafts.
+
+## Default agent profile
+
+Use an active profile linked to the project's Agent Key. With the key in the project `.env`, choose a profile by lowercase UUID, handle or `@handle`.
+
+```sh
+node -- .steercards/cli/codex.mjs profile set @builder --workspace 42
+node -- .steercards/cli/codex.mjs profile show
+node -- .steercards/cli/codex.mjs doctor --connect
+```
+
+For handles, omit `--workspace` only when the key has access to exactly one workspace. The CLI looks up the handle without the old profile, verifies read access with the selected profile and saves only its UUID as `STEERCARDS_AGENT_PROFILE_ID`. Use `profile clear` to remove the assignment. Automatic edits are limited to the untracked project `.env`, protect it in `.gitignore` and preserve the key and other settings.
+
+You can also add `--agent-profile @builder --workspace 42` to setup with an existing project key or to the installation-code command, including `--keep-agent-key`. Omitting the option preserves the default. A dry run skips exchange, verification and writes.
+
+The ordinary CLI and `serve` read the environment before the selected file. A launcher using the project key ignores the shell profile. The default applies to reads and writes via `X-Agent-Profile-Id`. An explicit tool argument `agentProfileId` overrides it for that call. Restart long-running bridges after changes. See [profile diagnostics](skills/steercards/references/profiles.md).
 
 ## Grok Bot과 Others (기타) 연결
 
@@ -32,8 +48,8 @@ Grok Bot은 기존에 읽을 수 있는 Claude Code 스킬 경로를 사용합�
 이미 키가 있다면 프로젝트에서 해당 명령 하나만 실행하고 위 표의 명령으로 연결을 확인하세요. 아래 명령은 `.env`를 변경하지 않습니다.
 
 ```sh
-npx -y -- @steercards/agent-tools@0.10.0 setup --client grok-bot --cwd .
-npx -y -- @steercards/agent-tools@0.10.0 setup --client generic --cwd .
+npx -y -- @steercards/agent-tools@0.11.0 setup --client grok-bot --cwd .
+npx -y -- @steercards/agent-tools@0.11.0 setup --client generic --cwd .
 ```
 
 ## Read and update cards

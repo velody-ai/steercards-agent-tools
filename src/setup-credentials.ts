@@ -3,10 +3,12 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { lstat, mkdir, open, readFile, realpath, rename, rm, rmdir } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
+import { profileIdPattern } from './config.js';
 import { parse } from 'dotenv';
 
 const exec = promisify(execFile);
 const keyName = 'STEERCARDS_AGENT_KEY';
+const profileName = 'STEERCARDS_AGENT_PROFILE_ID';
 const keyPattern = /^sc_agent_[A-Za-z0-9_-]{43}$/;
 const missing = (error: unknown) => (error as NodeJS.ErrnoException).code === 'ENOENT';
 type Snapshot = Buffer | null;
@@ -16,6 +18,7 @@ export interface CredentialOptions {
   envFile?: string;
   savedEnvFile?: string;
   replaceAgentKey?: boolean;
+  editProfile?: boolean;
   keepAgentKey?: boolean;
   rejectEmptyAgentKey?: boolean;
   dryRun?: boolean;
@@ -30,6 +33,7 @@ export interface ProjectCredentials {
   verify(): Promise<void>;
   protect(): Promise<void>;
   save(token: string): Promise<void>;
+  saveProfile(id: string | null): Promise<void>;
   readKey(): Promise<string>;
   readMcpUrl(): Promise<string | undefined>;
   close(): Promise<void>;
@@ -63,10 +67,12 @@ const same = (left: Snapshot, right: Snapshot) => left === null ? right === null
 const eol = (text: string) => text.includes('\r\n') ? '\r\n' : '\n';
 
 /** Locate assignments without mistaking lines inside another multiline value for keys. */
-function keyValue(text: string): { start: number; end: number; value: string } | undefined {
-  const assignments: { start: number; end: number; value: string }[] = [];
+function assignmentValue(text: string, name = keyName) {
+  const label = name === keyName ? 'Agent Key' : name;
+  const assignments: { lineStart: number; lineEnd: number; start: number; end: number; value: string }[] = [];
   let offset = text.charCodeAt(0) === 0xfeff ? 1 : 0;
   while (offset < text.length) {
+    const lineStart = offset;
     const lineEnd = text.indexOf('\n', offset);
     const end = lineEnd < 0 ? text.length : lineEnd;
     const line = text.slice(offset, end).replace(/\r$/, '');
@@ -94,21 +100,27 @@ function keyValue(text: string): { start: number; end: number; value: string } |
       valueEnd = start + (comment < 0 ? match[3] : match[3].slice(0, comment)).trimEnd().length;
       offset = lineEnd < 0 ? text.length : lineEnd + 1;
     }
-    if (match[2] === keyName) {
-      if (/[\r\n]/.test(text.slice(start, valueEnd))) throw new Error('A multiline Agent Key assignment cannot be replaced automatically.');
-      const value = parse(`${keyName}=${text.slice(start, valueEnd)}`)[keyName] ?? '';
-      if (/\s/.test(value)) throw new Error('The existing Agent Key is invalid. Review its environment assignment before setup.');
-      assignments.push({ start, end: valueEnd, value });
+    if (match[2] === name) {
+      if (/[\r\n]/.test(text.slice(start, valueEnd))) throw new Error(`A multiline ${label} assignment cannot be replaced automatically.`);
+      const value = parse(`${name}=${text.slice(start, valueEnd)}`)[name] ?? '';
+      if (name === keyName && /\s/.test(value)) throw new Error('The existing Agent Key is invalid. Review its environment assignment before setup.');
+      assignments.push({ lineStart, lineEnd: offset, start, end: valueEnd, value });
     }
   }
-  if (assignments.length > 1) throw new Error('Environment file contains duplicate Agent Key assignments. Resolve them before setup.');
+  if (assignments.length > 1) throw new Error(`Environment file contains duplicate ${label} assignments. Resolve them before setup.`);
   return assignments[0];
 }
 
-function withKey(text: string, token: string): string {
-  const assignment = keyValue(text);
+function withAssignment(text: string, name: string, token: string | null): string {
+  const assignment = assignmentValue(text, name);
+  if (token === null) {
+    if (!assignment) return text;
+    const { lineStart, end, lineEnd } = assignment;
+    const tail = text.slice(end, lineEnd);
+    return text.slice(0, lineStart) + (tail.includes('#') ? tail : '') + text.slice(lineEnd);
+  }
   if (assignment) return text.slice(0, assignment.start) + token + text.slice(assignment.end);
-  return text + (text && !text.endsWith('\n') ? eol(text) : '') + `${keyName}=${token}${eol(text)}`;
+  return text + (text && !text.endsWith('\n') ? eol(text) : '') + `${name}=${token}${eol(text)}`;
 }
 
 function withIgnore(text: string): string {
@@ -163,7 +175,7 @@ async function projectEnvironment(options: CredentialOptions): Promise<{ cwd: st
 /** Read-only discovery before setup creates locks, directories, probes or configuration. */
 export async function inspectProjectAgentKey(options: CredentialOptions = {}): Promise<{ cwd: string; envFile: string; hasAgentKey: boolean }> {
   const { cwd, envFile } = await projectEnvironment(options);
-  const assignment = keyValue((await snapshot(envFile))?.toString('utf8') ?? '');
+  const assignment = assignmentValue((await snapshot(envFile))?.toString('utf8') ?? '');
   if (assignment && !assignment.value) throw new Error('The project .env contains an empty Agent Key assignment. Review it before setup; no code was exchanged.');
   return { cwd, envFile, hasAgentKey: Boolean(assignment?.value) };
 }
@@ -210,7 +222,9 @@ export async function prepareProjectCredentials(options: CredentialOptions = {})
     }
     let envBefore = await snapshot(envFile);
     let ignoreBefore = await snapshot(ignoreFile);
-    const assignment = keyValue(envBefore?.toString('utf8') ?? '');
+    const text = envBefore?.toString('utf8') ?? '';
+    const assignment = assignmentValue(text);
+    if (options.editProfile) assignmentValue(text, profileName);
     const existing = assignment?.value;
     if (options.rejectEmptyAgentKey && assignment && !existing) throw new Error('The project .env contains an empty Agent Key assignment. Review it before setup; no code was exchanged.');
     if (options.keepAgentKey && !existing) throw new Error('The project .env no longer contains an Agent Key. Review the file and choose again; no code was exchanged.');
@@ -218,7 +232,8 @@ export async function prepareProjectCredentials(options: CredentialOptions = {})
     const needsExchange = !existing || options.replaceAgentKey === true;
     const ignoreAfter = Buffer.from(withIgnore(ignoreBefore?.toString('utf8') ?? ''));
     const ignoreMode = ignoreBefore ? (await lstat(ignoreFile)).mode & 0o777 : 0o644;
-    if (needsExchange && envBefore && ((await lstat(envFile)).mode & 0o200) === 0) throw new Error('The project environment file is read-only. Change its permissions before setup.');
+    const writingEnv = needsExchange || options.editProfile;
+    if (writingEnv && envBefore && ((await lstat(envFile)).mode & 0o200) === 0) throw new Error('The project environment file is read-only. Change its permissions before setup.');
     if (!same(ignoreBefore, ignoreAfter) && ignoreBefore && (ignoreMode & 0o200) === 0) throw new Error('The project ignore file is read-only. Change its permissions before setup.');
     await assertUntracked(cwd);
     const verify = async () => {
@@ -226,7 +241,7 @@ export async function prepareProjectCredentials(options: CredentialOptions = {})
       await assertUntracked(cwd);
       if (!same(envBefore, await snapshot(envFile)) || !same(ignoreBefore, await snapshot(ignoreFile))) throw new Error('The project environment or ignore file changed during setup. Review it and retry.');
     };
-    if (!options.dryRun && (needsExchange || !same(ignoreBefore, ignoreAfter))) {
+    if (!options.dryRun && (writingEnv || !same(ignoreBefore, ignoreAfter))) {
       // A real same-directory create/rename probe catches permissions before consuming a code.
       const probe = join(cwd, `.steercards-probe-${randomUUID()}.tmp`);
       try { await atomicWrite(probe, Buffer.alloc(0)); }
@@ -234,26 +249,39 @@ export async function prepareProjectCredentials(options: CredentialOptions = {})
       finally { await rm(probe, { force: true }); }
     }
     const actions = [...(!same(ignoreBefore, ignoreAfter) ? ['protect project .env and .steercards in .gitignore'] : []), ...(needsExchange ? [existing ? 'replace project Agent Key' : 'save project Agent Key'] : ['keep existing project Agent Key'])];
+    const protect = async () => {
+      if (options.dryRun) throw new Error('A dry run cannot write files.');
+      await verify();
+      if (!same(ignoreBefore, ignoreAfter)) { await atomicWrite(ignoreFile, ignoreAfter, ignoreMode); ignoreBefore = ignoreAfter; }
+    };
     return {
-      cwd, envFile, needsExchange, actions, verify, close,
-      async protect() {
-        if (options.dryRun) throw new Error('A dry run cannot write files.');
-        await verify();
-        if (!same(ignoreBefore, ignoreAfter)) { await atomicWrite(ignoreFile, ignoreAfter, ignoreMode); ignoreBefore = ignoreAfter; }
-      },
+      cwd, envFile, needsExchange, actions, verify, close, protect,
       async save(token) {
         if (options.dryRun) throw new Error('A dry run cannot save credentials.');
         if (!needsExchange) throw new Error('The existing project Agent Key must be preserved.');
         if (!keyPattern.test(token)) throw new Error('The exchanged Agent Key has an invalid format.');
         await verify();
         if (!same(ignoreBefore, ignoreAfter)) throw new Error('Protect the project environment file before saving credentials.');
-        const bytes = Buffer.from(withKey(envBefore?.toString('utf8') ?? '', token));
+        const bytes = Buffer.from(withAssignment(envBefore?.toString('utf8') ?? '', keyName, token));
+        await atomicWrite(envFile, bytes);
+        envBefore = bytes;
+      },
+      async saveProfile(id) {
+        if (id !== null && !profileIdPattern.test(id)) throw new Error('Expected a lowercase profile UUID.');
+        const text = envBefore?.toString('utf8') ?? '';
+        const updated = withAssignment(text, profileName, id);
+        if (parse(updated)[profileName] !== (id ?? undefined)) throw new Error('Review the profile assignment in .env.');
+        if (id === null && updated === text) return;
+        await protect();
+        if (envBefore && ((await lstat(envFile)).mode & 0o200) === 0) throw new Error('The project environment file is read-only.');
+        await verify();
+        const bytes = Buffer.from(updated);
         await atomicWrite(envFile, bytes);
         envBefore = bytes;
       },
       async readKey() {
         await verify();
-        const value = keyValue(envBefore?.toString('utf8') ?? '')?.value;
+        const value = assignmentValue(envBefore?.toString('utf8') ?? '')?.value;
         if (!value) throw new Error('The project environment file has no Agent Key.');
         return value;
       },

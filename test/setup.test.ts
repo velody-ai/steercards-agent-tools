@@ -471,7 +471,7 @@ for (const [client, dir] of [['grok-bot', '.claude'], ['generic', '.agents']]) {
   test(`${client}: shell setup owns only the CLI and skill and protects edits on upgrade`, async t => {
     const { cwd, home, source } = await fixture(t);
     const options = { client, cwd, home, local: true };
-    const deps = { source, version: '0.10.0' };
+    const deps = { source, version: '0.11.0' };
     const existing = join(cwd, '.mcp.json');
     await put(existing, '{"mcpServers":{"steercards":{"command":"custom"}}}');
     const before = await tree(cwd);
@@ -489,7 +489,7 @@ for (const [client, dir] of [['grok-bot', '.claude'], ['generic', '.agents']]) {
     assert.deepEqual(manifest.paths, first.paths);
     assert.equal(first.nextSteps.length, 1);
     assert.equal((await setup(options, deps)).status, 'unchanged');
-    const upgrade = { source, version: '0.10.1' };
+    const upgrade = { source, version: '0.11.1' };
     await writeFile(join(source, 'SKILL.md'), 'Updated');
     const installed = await tree(cwd);
     await assert.rejects(setup(options, { ...upgrade, beforeWrite(path) {

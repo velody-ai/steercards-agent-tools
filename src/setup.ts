@@ -50,7 +50,7 @@ export interface SetupDependencies {
   beforeCommit?: () => Promise<void>;
   beforeWrite?: (path: string, index: number) => Promise<void>;
   /** Runs under the config lock after all destinations are checked; dry runs never redeem codes. */
-  afterPreflight?: (context: { cwd: string; envFile?: string; dryRun: boolean }) => Promise<void>;
+  afterPreflight?: (context: { cwd: string; envFile?: string; url?: string; dryRun: boolean }) => Promise<void>;
 }
 
 type ObjectValue = Record<string, unknown>;
@@ -506,7 +506,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   if (retainedWorkflow) nextSteps.push(`Review the customized workflow skill at ${retainedWorkflow}. Its files were preserved.`);
   if (retired && zipPath) nextSteps.push('Remove the retired workflow skill from Claude Desktop if you previously uploaded it.');
   const report: SetupReport = { client, version, ...(cliPath ? { cliPath } : {}), status: options.dryRun ? 'dry-run' : plan.size ? previous ? 'updated' : 'installed' : 'unchanged', paths, actions, nextSteps };
-  if (options.dryRun) { await dependencies.afterPreflight?.({ cwd, envFile: effective.envFile, dryRun: true }); return report; }
+  if (options.dryRun) { await dependencies.afterPreflight?.({ cwd, envFile: effective.envFile, url: effective.url, dryRun: true }); return report; }
   if (!plan.size && !dependencies.afterPreflight) return report;
 
   // This is an ordinary-failure transaction, not a crash-atomic multi-file commit.
@@ -549,7 +549,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
         if (!sameSnapshot(before, await snapshot(path))) throw new Error('A setup destination changed during preflight. No credential was requested.');
         if (plan.has(path) && before && (before.mode & 0o200) === 0) throw new Error('A setup destination is read-only. Change its permissions before installing credentials.');
       }
-      await dependencies.afterPreflight({ cwd, envFile: effective.envFile, dryRun: false });
+      await dependencies.afterPreflight({ cwd, envFile: effective.envFile, url: effective.url, dryRun: false });
     }
     let index = 0;
     for (const [path, bytes] of plan) {

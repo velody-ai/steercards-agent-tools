@@ -1,4 +1,5 @@
-import { DEFAULT_MCP_URL, loadConfig, validateMcpUrl } from './config.js';
+import { diagnose, setProfile, validateSelector, type ProfileStatus } from './profiles.js';
+import { ConfigError, DEFAULT_MCP_URL, loadConfig, validateMcpUrl } from './config.js';
 import { Runtime } from './runtime.js';
 import { setup, type SetupOptions, type SetupReport, type SetupDependencies } from './setup.js';
 import { inspectProjectAgentKey, prepareProjectCredentials, type ProjectCredentials } from './setup-credentials.js';
@@ -15,7 +16,7 @@ export interface CodeSetupReport {
   status: 'completed' | 'failed' | 'dry-run' | 'confirmation-required';
   setup: SetupReport | null;
   credentials: { status: 'not-saved' | 'saved' | 'kept' | 'dry-run'; envFile?: string };
-  doctor: { connected: boolean | null; keySource?: 'env-file'; toolCount?: number };
+  doctor: { connected: boolean | null; profile?: ProfileStatus | null; error?: string; keySource?: 'env-file'; toolCount?: number };
   receipt?: Receipt;
   error?: string;
   confirmation?: { question: string; choices: { id: 'keep' | 'replace'; flag: string; label: string }[] };
@@ -24,6 +25,8 @@ export interface CodeSetupReport {
 }
 export interface CodeSetupOptions extends SetupOptions {
   code: string;
+  agentProfile?: string;
+  workspaceId?: number;
   confirmExistingKey?: boolean;
   keepAgentKey?: boolean;
   replaceAgentKey?: boolean;
@@ -102,13 +105,8 @@ async function doctor(cwd: string, url: string, signal: AbortSignal) {
   const config = await loadConfig({ cwd, envFile: '.env', url, env: {} });
   const runtime = new Runtime(config, { signal });
   try {
-    const tools = await runtime.listTools();
-    const result = await runtime.callTool('list_workspaces', {});
-    let failed = result.isError === true || (result.structuredContent as { ok?: boolean } | undefined)?.ok === false;
-    for (const item of result.content) if (item.type === 'text') {
-      try { if (JSON.parse(item.text)?.ok === false) failed = true; } catch { /* Ordinary text is allowed. */ }
-    }
-    return { connected: !failed, keySource: 'env-file' as const, toolCount: tools.length };
+    const { result: _result, ...report } = await diagnose(runtime, config);
+    return { ...report, keySource: 'env-file' as const };
   } finally { void runtime.close().catch(() => {}); }
 }
 
@@ -148,6 +146,7 @@ export async function setupWithCode(options: CodeSetupOptions, dependencies: Cod
   let mcpUrl: string;
   progress.start('preflight');
   try {
+    if (options.agentProfile !== undefined) validateSelector(options.agentProfile);
     if (options.keepAgentKey && options.replaceAgentKey) throw new Error('Choose only one of --keep-agent-key or --replace-agent-key.');
     if (!INSTALL_CODE_PATTERN.test(options.code)) throw new Error('Installation code has an invalid format. Copy a fresh setup prompt from Steercards.');
     try { if (!(await stat(await realpath(resolve(options.cwd ?? process.cwd())))).isDirectory()) throw new Error(); }
@@ -165,7 +164,7 @@ export async function setupWithCode(options: CodeSetupOptions, dependencies: Cod
     report.setup = await setup({ ...options, url: mcpUrl }, {
       ...dependencies.setup,
       async afterPreflight(context) {
-        credentials = await prepareProjectCredentials({ cwd: context.cwd, envFile: options.envFile, savedEnvFile: context.envFile, replaceAgentKey: options.replaceAgentKey, keepAgentKey: options.keepAgentKey, rejectEmptyAgentKey: options.confirmExistingKey, dryRun: context.dryRun });
+        credentials = await prepareProjectCredentials({ cwd: context.cwd, envFile: options.envFile, savedEnvFile: context.envFile, editProfile: Boolean(options.agentProfile), replaceAgentKey: options.replaceAgentKey, keepAgentKey: options.keepAgentKey, rejectEmptyAgentKey: options.confirmExistingKey, dryRun: context.dryRun });
         report.credentials.envFile = credentials.envFile;
         // Recheck under both locks if a key appeared after read-only discovery.
         if (options.confirmExistingKey && !options.keepAgentKey && !options.replaceAgentKey && !credentials.needsExchange) {
@@ -191,18 +190,26 @@ export async function setupWithCode(options: CodeSetupOptions, dependencies: Cod
         progress.start('install');
       },
     });
+    if (options.agentProfile) credentials!.actions.push('verify and save project agent profile');
     report.setup.actions.unshift(...credentials!.actions);
     report.setup.nextSteps = report.setup.nextSteps.filter(step => !step.startsWith('Set STEERCARDS_AGENT_KEY'));
     if (options.dryRun) { report.ok = true; report.status = 'dry-run'; progress.skip('connection'); report.nextSteps = ['Run setup again without --dry-run to complete installation.']; return report; }
     progress.finish();
     progress.start('connection');
+    if (options.agentProfile) {
+      report.doctor = { connected: false, keySource: 'env-file' };
+      report.doctor.profile = await setProfile(credentials!, options.agentProfile, options.workspaceId, mcpUrl);
+    }
     try { report.doctor = await checkConnection(credentials!.cwd, mcpUrl, dependencies); }
-    catch { report.doctor = { connected: false, keySource: 'env-file' }; }
+    catch (error) {
+      report.doctor = { connected: false, keySource: 'env-file' };
+      if (error instanceof ConfigError) report.doctor.error = error.message;
+    }
     report.ok = report.doctor.connected === true;
     progress.finish(report.ok ? 'completed' : 'failed');
     report.status = report.ok ? 'completed' : 'failed';
     report.nextSteps = [...report.setup.nextSteps, ...(!report.ok ? ['Credentials and setup were preserved. Run doctor --connect after checking the MCP server. Do not redeem the code again.'] : [])];
-    if (!report.ok) report.error = 'Setup completed, but the connection check did not succeed.';
+    if (!report.ok) report.error = report.doctor.error ?? 'Setup completed, but the connection check did not succeed.';
   } catch (error) {
     if (error instanceof ConfirmationRequired) { progress.finish(); return report; }
     report.status = 'failed';
@@ -211,7 +218,9 @@ export async function setupWithCode(options: CodeSetupOptions, dependencies: Cod
     let message = error instanceof Error ? error.message : 'Installation failed.';
     for (const secret of [options.code, token, process.env.STEERCARDS_AGENT_KEY]) if (secret) message = message.split(secret).join('[REDACTED]');
     report.error = message;
-    report.nextSteps = report.credentials.status === 'saved' || report.credentials.status === 'kept'
+    report.nextSteps = options.agentProfile && report.setup && report.doctor.connected === false
+      ? ['The project key was preserved. Check the profile and use profile set, then doctor --connect. Do not redeem the code again.']
+      : report.credentials.status === 'saved' || report.credentials.status === 'kept'
       ? ['The project .env was preserved. Fix the configuration conflict and rerun setup without an installation code, then doctor --connect.']
       : [attemptedExchange ? recovery : 'Resolve the local setup issue and rerun the prompt before the code expires.'];
   } finally {

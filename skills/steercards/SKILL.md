@@ -15,6 +15,8 @@ Grok Bot은 `.steercards/cli/grok-bot.mjs`, Others (기타)는 `.steercards/cli/
 | Read a card | `node -- .steercards/cli/codex.mjs card SC-42 --workspace 1` |
 | Discover workspaces | `node -- .steercards/cli/codex.mjs call list_workspaces` |
 
+Check the default identity with `profile show` and verify read access with `doctor --connect`. When requested, use `profile set @handle --workspace ID` or `profile clear`. See [profiles](references/profiles.md) for per-call overrides.
+
 Use the user's workspace ID and card key. Search and card reads print JSON. Report source links, scope and incomplete results. Use [exploration](references/exploration.md) for board filters, evidence and cursor continuation.
 
 When asked to **work on** a card, read its context and [card work](references/card-work.md). Check ownership, use `set_agent_status`, keep the card updated and finish with `clear_agent_status`. For claims and fences see [claims and runs](references/claims-runs.md). Use the board for requested operations and substantive implementation. Handle ordinary chat and quick edits directly.

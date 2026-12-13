@@ -15,7 +15,7 @@ const root = fileURLToPath(new URL('../', import.meta.url));
 const npmCli = process.env.npm_execpath;
 assert.ok(npmCli, 'Run this suite with npm run test:package.');
 const env = { ...process.env, PATH: `${dirname(process.execPath)}${delimiter}${process.env.PATH}` };
-for (const name of ['STEERCARDS_AGENT_KEY', 'STEERCARDS_MCP_URL', 'NODE_OPTIONS', 'NODE_PATH']) delete env[name];
+for (const name of ['STEERCARDS_AGENT_KEY', 'STEERCARDS_AGENT_PROFILE_ID', 'STEERCARDS_MCP_URL', 'NODE_OPTIONS', 'NODE_PATH']) delete env[name];
 
 function run(command, args, options = {}) {
   const { input, ...spawnOptions } = options;
@@ -494,6 +494,8 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
     const token = `sc_agent_${'T'.repeat(43)}`;
     let exchanges = 0, calls = 0;
     const codeCalls = [];
+    const profileHeaders = [];
+    const profileId = '550e8400-e29b-41d4-a716-446655440000';
     const server = createServer(async (req, res) => {
       let body = '';
       for await (const chunk of req) body += chunk;
@@ -511,12 +513,19 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
         assert.deepEqual(rpc.params.clientInfo, { name: manifest.name, version: manifest.version });
         result = { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } };
       }
-      else if (rpc.method === 'tools/list') result = { tools: ['list_workspaces', 'create_card', 'add_comment'].map(name => ({ name, inputSchema: { type: 'object' } })) };
+      else if (rpc.method === 'tools/list') result = { tools: ['list_workspaces', 'list_agent_profiles', 'create_card', 'add_comment'].map(name => ({ name, inputSchema: { type: 'object' } })) };
       else if (rpc.params.name === 'create_card' || rpc.params.name === 'add_comment') {
         codeCalls.push(rpc.params);
         result = { content: [], structuredContent: { ok: true, data: rpc.params.name === 'create_card' ? { card: { id: 72 } } : { comment: { id: 8 } } } };
       }
-      else { calls++; result = { content: [{ type: 'text', text: '{"ok":true}' }], structuredContent: { ok: true } }; }
+      else {
+        profileHeaders.push(req.headers['x-agent-profile-id']);
+        calls++;
+        const data = rpc.params.name === 'list_agent_profiles'
+          ? { profiles: [{ id: profileId, handle: 'builder', displayName: 'Builder', deactivatedAt: null }] }
+          : { workspaces: [{ id: 42 }] };
+        result = { content: [], structuredContent: { ok: true, data } };
+      }
       res.end(JSON.stringify({ jsonrpc: '2.0', id: rpc.id, result }));
     });
     server.listen(0, '127.0.0.1'); await once(server, 'listening');
@@ -546,6 +555,18 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
       assert.ok(!first.stdout.includes(token) && !first.stderr.includes(token));
       assert.ok(!first.stdout.includes(code) && !first.stderr.includes(code));
       assert.equal(await readFile(join(newProject, '.env'), 'utf8'), `STEERCARDS_AGENT_KEY=${token}\n`);
+      assert.equal(report.doctor.profile, null);
+      const projectCli = async (...args) => json(await run(process.execPath, ['--', report.setup.cliPath, ...args], { cwd: newProject }));
+      assert.equal((await projectCli('profile', 'set', profileId)).profile.verified, true);
+      assert.equal(profileHeaders.at(-1), profileId);
+      assert.equal((await projectCli('profile', 'show')).profile.id, profileId);
+      assert.equal((await projectCli('doctor')).profile.verified, false);
+      assert.equal((await projectCli('profile', 'set', '@builder', '--workspace', '42')).profile.id, profileId);
+      assert.deepEqual(profileHeaders.slice(-2), [undefined, profileId]);
+      assert.equal((await projectCli('doctor', '--connect')).profile.handle, 'builder');
+      assert.equal(profileHeaders.at(-1), profileId);
+      assert.equal((await projectCli('profile', 'clear')).profile, null);
+      assert.equal(await readFile(join(newProject, '.env'), 'utf8'), `STEERCARDS_AGENT_KEY=${token}\n`);
       const codeArgs = ['--', report.setup.cliPath, 'code', '--board', '19'];
       const input = "const {card} = call('create_card', {title:'Example'}); return call('add_comment', {cardId:card.id,body:'Ready'}).comment.id;";
       const denied = await run(process.execPath, codeArgs, { cwd: newProject, input });
@@ -566,8 +587,9 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
       assert.equal(pending.confirmation.question, '.env에 Key가 있어요. 기존 키를 사용하시겠습니까?');
       assert.deepEqual(pending.confirmation.choices.map(choice => choice.flag), ['--keep-agent-key', '--replace-agent-key']);
       assert.equal(pending.timings.stages.install.status, 'pending');
-      const kept = json(await run(bin, [...args, '--keep-agent-key'], { cwd: newProject, input: code + '\n' }));
+      const kept = json(await run(bin, [...args, '--keep-agent-key', '--agent-profile', profileId], { cwd: newProject, input: code + '\n' }));
       assert.equal(kept.credentials.status, 'kept');
+      assert.equal(kept.doctor.profile.id, profileId);
       assert.equal(kept.timings.stages.credentials.status, 'skipped');
       assert.equal(exchanges, 1);
       const confirmationProject = join(temp, 'confirmation only');

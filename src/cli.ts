@@ -4,6 +4,7 @@ import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { loadConfig } from './config.js';
+import { diagnose, profileStatus, updateProjectProfile, validateSelector } from './profiles.js';
 import { Runtime } from './runtime.js';
 import { readCards } from './card-commands.js';
 import { projectUpdateNotice, checkForUpdate, legacyLauncherNotice } from './update-notice.js';
@@ -18,6 +19,10 @@ const help = `Steercards agent tools ${packageInfo.version}
 
 steercards setup [--client CLIENT] [--local | --npx] [--dry-run]
   [--setup-code-stdin] [--confirm-existing-key] [--keep-agent-key | --replace-agent-key]
+  [--agent-profile <uuid|handle|@handle> [--workspace ID]]
+steercards profile show
+steercards profile set <uuid|handle|@handle> [--workspace ID]
+steercards profile clear
 steercards search QUERY [--workspace ID] [--board ID] [--limit 20]
 steercards card CARD_KEY [--workspace ID] [--board ID]
 steercards tools [query] [--limit 10]
@@ -33,7 +38,10 @@ steercards skill export --output PATH.zip [--skill steercards]
 
 Connection options: --cwd PATH --env-file PATH --url URL
 Default .env: exactly --cwd/.env (otherwise current directory).
-Environment: STEERCARDS_AGENT_KEY, optional STEERCARDS_MCP_URL.
+Environment: STEERCARDS_AGENT_KEY, optional STEERCARDS_MCP_URL and STEERCARDS_AGENT_PROFILE_ID.
+profile set verifies with the project key and stores a lowercase UUID in .env.
+Handles require --workspace unless exactly one workspace is accessible.
+profile show and doctor are offline. doctor --connect checks profile read access.
 Clients: ${clients.join(', ')}.
 Grok Bot (grok-bot) and Others (기타, generic) use the project CLI without MCP configuration.
 setup installs the project CLI and skill. Use the cliPath returned by setup.
@@ -60,7 +68,10 @@ Continue only as needed, with the same command/all options and exact --cursor.
 Disclose incomplete coverage when stopping before complete is true.
 `;
 
-function output(value: unknown) { process.stdout.write(JSON.stringify(value, null, 2) + '\n'); }
+function output(value: unknown, redact?: string) {
+  const replacer = redact ? (_key: string, item: unknown) => typeof item === 'string' ? item.replaceAll(redact, '[REDACTED]') : item : undefined;
+  process.stdout.write(JSON.stringify(value, replacer, 2) + '\n');
+}
 function isFailure(result: unknown): boolean {
   if (!result || typeof result !== 'object') return false;
   const r = result as Record<string, unknown>;
@@ -102,7 +113,7 @@ async function main() {
     write: { type: 'boolean' }, json: { type: 'string' }, file: { type: 'string' }, stdin: { type: 'boolean' },
     client: { type: 'string' }, global: { type: 'boolean' }, output: { type: 'string' }, skill: { type: 'string' },
     limit: { type: 'string' }, connect: { type: 'boolean' }, local: { type: 'boolean' },
-    workspace: { type: 'string' }, cursor: { type: 'string' }, 'max-chars': { type: 'string' },
+    'agent-profile': { type: 'string' }, workspace: { type: 'string' }, cursor: { type: 'string' }, 'max-chars': { type: 'string' },
     board: { type: 'string' }, status: { type: 'string', multiple: true },
     archived: { type: 'string' }, 'include-relations': { type: 'boolean' },
     'dry-run': { type: 'boolean' }, npx: { type: 'boolean' },
@@ -114,7 +125,16 @@ async function main() {
   if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
   const [command, name, ...extra] = positionals;
   const options = { preferProjectFile: values['project-file'], cwd: values.cwd, envFile: values['env-file'], url: values.url };
-  if (extra.length) throw new Error('Unexpected extra arguments. Use --help.');
+  const setting = command === 'profile' && name === 'set';
+  const selector = values['agent-profile'];
+  if (selector !== undefined && command !== 'setup') throw new Error('--agent-profile is only supported by setup.');
+  if (selector !== undefined) validateSelector(selector);
+  const profileWorkspace = setting || selector !== undefined;
+  if (profileWorkspace && values.workspace !== undefined && (!/^[1-9]\d*$/.test(values.workspace) || !Number.isSafeInteger(Number(values.workspace)))) {
+    throw new Error('--workspace must be a positive safe integer.');
+  }
+  const workspaceId = values.workspace ? Number(values.workspace) : undefined;
+  if (extra.length && !(setting && extra.length === 1)) throw new Error('Unexpected extra arguments. Use --help.');
   if (values.skill !== undefined && command !== 'skill') throw new Error('--skill is only supported by skill install or skill export.');
   if (values.write && command !== 'code') throw new Error('--write is only supported by code.');
   if (command === 'code') {
@@ -132,7 +152,7 @@ async function main() {
     if (values.board !== undefined && (!/^[1-9]\d*$/.test(values.board) || !Number.isSafeInteger(Number(values.board)))) throw new Error('--board must be a positive safe integer.');
     if (values.workspace !== undefined && (!/^[1-9]\d*$/.test(values.workspace) || !Number.isSafeInteger(Number(values.workspace)))) throw new Error('--workspace must be a positive safe integer.');
   }
-  if (command !== 'explore' && command !== 'code' && !readCommand && [values.workspace, values.cursor, values['max-chars'], values.board, values.status, values.archived, values['include-relations']].some(value => value !== undefined)) {
+  if (command !== 'explore' && command !== 'code' && !readCommand && [profileWorkspace ? undefined : values.workspace, values.cursor, values['max-chars'], values.board, values.status, values.archived, values['include-relations']].some(value => value !== undefined)) {
     throw new Error('--workspace, --cursor, --max-chars, --board, --status, --archived and --include-relations are only supported by explore.');
   }
   if (pinnedRuntime && ['setup', 'config', 'skill'].includes(command)) throw new Error('Use the exact-version npm installer to configure or update this project.');
@@ -163,17 +183,32 @@ async function main() {
     if (values['setup-code-stdin']) {
       const code = await installationCode();
       secret = code;
-      const result = await setupWithCode({ ...setupOptions, code,
+      const result = await setupWithCode({ ...setupOptions, code, agentProfile: selector, workspaceId,
         replaceAgentKey: values['replace-agent-key'], keepAgentKey: values['keep-agent-key'], confirmExistingKey: values['confirm-existing-key'],
         onProgress: event => { process.stderr.write(JSON.stringify(event) + '\n'); },
       });
       output(result);
       if (!result.ok && result.status !== 'confirmation-required') process.exitCode = 1;
+    } else if (selector !== undefined) {
+      const report = await setup(setupOptions, {
+        async afterPreflight(context) { await updateProjectProfile(context, selector, workspaceId); },
+      });
+      report.actions.unshift('verify and save project agent profile');
+      output(report);
     } else output(await setup(setupOptions));
     return;
   }
   if (values['setup-code-stdin'] || values['replace-agent-key'] || values['keep-agent-key'] || values['confirm-existing-key']) throw new Error('Installation code options are only supported by setup.');
   if (values['dry-run'] || values.npx) throw new Error('--dry-run and --npx are only supported by setup.');
+  if (command === 'profile') {
+    for (const key of Object.keys(values)) {
+      if (!['project-file', 'cwd', 'env-file', 'url', 'workspace'].includes(key)) throw new Error(`--${key} is unsupported for profile.`);
+    }
+    if (name === 'show') { output({ ok: true, profile: profileStatus(await loadConfig(options)) }); return; }
+    if (!(setting && extra[0]) && name !== 'clear') throw new Error('Use profile show, profile set <uuid|handle|@handle> or profile clear.');
+    output({ ok: true, profile: await updateProjectProfile(options, setting ? extra[0] : null, workspaceId) });
+    return;
+  }
   if (command === 'config') {
     if (!name) throw new Error('Choose a client. Use --help.');
     process.stdout.write(clientConfig(name, { ...options, local: values.local, mode: values.mode })); return;
@@ -241,7 +276,7 @@ async function main() {
   const config = await loadConfig(options);
   secret = config.agentKey;
   if (command === 'doctor' && !values.connect) {
-    output({ ok: true, cwd: config.cwd, envFile: config.envFile, url: config.url, keySource: config.keySource, keyPresent: true, connected: false }); return;
+    output({ ok: true, cwd: config.cwd, envFile: config.envFile, url: config.url, keySource: config.keySource, keyPresent: true, connected: false, profile: profileStatus(config) }); return;
   }
   if (pinnedRuntime && command !== 'serve') {
     const notice = await projectUpdateNotice(process.argv[1]);
@@ -266,7 +301,7 @@ async function main() {
       const { runCode } = await import('./code-mode.js');
       const changes:Change[] = [];
       const report = await runCode(program, runtime, Number(values.board), Boolean(values.write), signal,
-        change=>changes.push(change));
+        change=>changes.push(change),config.agentProfileId);
       await signalUsage(config.cwd, changes);
       output(report);
       if (!report.ok) process.exitCode = 1;
@@ -284,10 +319,9 @@ async function main() {
     }
     if (command === 'describe') { output(await runtime.describeTool(name)); return; }
     if (command === 'doctor') {
-      const catalog = await runtime.listTools();
-      const result = await runtime.callTool('list_workspaces', {});
-      output({ ok: !isFailure(result), connected: !isFailure(result), toolCount: catalog.length, keySource: config.keySource, result });
-      if (isFailure(result)) process.exitCode = 1;
+      const report = await diagnose(runtime, config);
+      output({ ok: report.connected, ...report }, config.agentKey);
+      if (!report.connected) process.exitCode = 1;
       return;
     }
     const result = await runtime.callTool(command === 'explore' ? 'explore_cards' : name, args);
@@ -296,7 +330,7 @@ async function main() {
       if (!product && result.content[0]?.type==='text') {
         try { product = JSON.parse(result.content[0].text); } catch { /* No confirmed product result. */ }
       }
-      if (product?.ok===true) await signalUsage(config.cwd,[usageChange(name!,product.data,args)]);
+      if (product?.ok===true) await signalUsage(config.cwd,[usageChange(name!,product.data,args,config.agentProfileId)]);
     }
     output(result);
     if (isFailure(result)) process.exitCode = 1;

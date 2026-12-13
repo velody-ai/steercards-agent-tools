@@ -65,7 +65,10 @@ export class Runtime {
         client.setNotificationHandler(ToolListChangedNotificationSchema, async () => { this.catalog = undefined; });
         const endpoint = this.config.url;
         const transport = new StreamableHTTPClientTransport(new URL(endpoint), {
-          requestInit: { headers: { Authorization: `Bearer ${this.config.agentKey}` }, redirect: 'error' },
+          requestInit: { headers: {
+            Authorization: `Bearer ${this.config.agentKey}`,
+            ...(this.config.agentProfileId ? { 'X-Agent-Profile-Id': this.config.agentProfileId } : {}),
+          }, redirect: 'error' },
           reconnectionOptions: { maxRetries: 0, initialReconnectionDelay: 1000, maxReconnectionDelay: 1000, reconnectionDelayGrowFactor: 1 },
           fetch: async (input, init) => {
             // Every request stays on the explicitly selected endpoint. Even same-origin
