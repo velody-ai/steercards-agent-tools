@@ -28,6 +28,8 @@ Cancellation stages are request → external runner acknowledgment → observed 
 
 ## Usage and cost
 
+For card totals from a separate Codex thread, see [Codex usage](codex-usage.md).
+
 Discover `get_agent_run_usage`, `report_agent_run_usage` and `get_agent_run_usage_totals`. Usage has its own revision, independent of the run version and claim generation. Missing collection is null, not zero. Monetary amounts are decimal strings; preserve currency and reported/estimated distinctions.
 
 `cumulative` replaces the snapshot, so resend dimensions to retain them. `incremental` adds observations. After `final:true`, corrections require the current revision and explicit cumulative correction flags. Reuse an event ID only with its original payload/revision. Current same-profile authorization can allow accounting for a historical run after its claim changed; usage reporting does not change ownership or execution state.

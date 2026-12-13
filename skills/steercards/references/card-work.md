@@ -2,7 +2,9 @@
 
 ## Keep Codex usage current
 
-Bind the current card before doing its work, including on a return to an earlier card. Change the name with `work` only when the task changes. Check the CLI for usage warnings when moving a card, updating its badge, recording progress or finishing. Do not repeat a successful card write to retry usage reporting.
+For a separate `codex exec` run, [report external usage](codex-usage.md) after it finishes. Only select turns dedicated to this card. Leave turns with interactive bindings to their existing watcher.
+
+In an interactive Codex session, bind the current card before doing its work, including on a return to an earlier card. Change the name with `work` only when the task changes. Check the CLI for usage warnings when moving a card, updating its badge, recording progress or finishing. Do not repeat a successful card write to retry usage reporting.
 
 One watcher per turn counts each response once. It sends changed counts on card updates, periodically and at turn end. Separate status updates for independent cards. A single Code Mode batch that changes several cards together shares the response across them under “공동 작업 (균등 배분)”. Select one card again before individual work resumes. Keep different workspaces or profiles in separate turns.
 

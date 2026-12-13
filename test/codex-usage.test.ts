@@ -1,11 +1,11 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { randomUUID } from 'node:crypto';
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { setTimeout as delay } from 'node:timers/promises';
 
 test('bound turns flush on card changes and completion, deduplicate responses and ignore references',async()=>{
@@ -24,6 +24,7 @@ test('bound turns flush on card changes and completion, deduplicate responses an
   async function until(check:()=>Promise<boolean>){const end=Date.now()+14000;while(Date.now()<end){if(await check()) return;await delay(150);}assert.fail('Timed out waiting for collector');}
   try {
     await mkdir(sessions,{recursive:true});await mkdir(join(root,'.steercards','cli'),{recursive:true});
+    await writeFile(join(root,'.steercards','cli','generic.mjs'),"throw Error('Expected interactive Codex preference');");
     await writeFile(join(root,'session_index.jsonl'),JSON.stringify({id:thread,thread_name:'테스트 대화'})+'\n');
     await writeFile(join(root,'.steercards','cli','codex.mjs'),`import {appendFileSync,readFileSync} from 'node:fs';
       const row=JSON.parse(readFileSync(0,'utf8'));appendFileSync('reports.jsonl',JSON.stringify(row)+'\\n');
@@ -112,4 +113,172 @@ test('automatic transitions allocate each response once across A, B, A and a sha
     await usage('last',4,2);await emit('event_msg',{type:'task_complete'});
     assert.deepEqual((await next(5)).allocations.map((s:any)=>s.input),[20,15]);
   } finally {await rm(root,{recursive:true,force:true});}
+});
+
+async function external(t:import('node:test').TestContext) {
+  const root=await mkdtemp(join(tmpdir(),'external-codex-'));
+  t.after(()=>rm(root,{recursive:true,force:true}));
+  const script=fileURLToPath(new URL('../skills/steercards/scripts/codex-usage.mjs',import.meta.url));
+  const thread=randomUUID(), first=randomUUID(), second=randomUUID();
+  const sessions=join(root,'sessions','2026','12','13'), cli=join(root,'.steercards','cli');
+  const file=join(sessions,'rollout-'+thread+'.jsonl'), log=join(root,'calls');
+  await mkdir(sessions,{recursive:true});
+  await mkdir(cli,{recursive:true});
+  await writeFile(log,'');
+  const env:NodeJS.ProcessEnv={...process.env,CODEX_HOME:root};
+  delete env.CODEX_THREAD_ID;
+  delete env.REPLY;
+  delete env.FAIL_TURN;
+  const install=(name:string)=>writeFile(join(cli,name+'.mjs'),`
+    import {appendFileSync,readFileSync} from 'node:fs';
+    const args=process.argv.slice(2);
+    const payload=args[0]==='card'?null:JSON.parse(readFileSync(0,'utf8'));
+    appendFileSync('calls',JSON.stringify({args,payload,name:'${name}'})+'\\n');
+    if(!payload) console.log(JSON.stringify({ok:true,data:{card:{id:args[1]==='SC-1549'?101:null}}}));
+    else if(process.env.FAIL_TURN===payload.turnId){
+      console.error('PRIVATE'.repeat(500));
+      console.log(JSON.stringify({structuredContent:{ok:false,error:{code:'CODEX_USAGE_CONFLICT',message:'PRIVATE'}}}));
+      process.exitCode=1;
+    } else console.log(process.env.REPLY ?? JSON.stringify({structuredContent:{ok:true,data:{applied:true}}}));
+  `);
+  const calls=async()=> (await readFile(log,'utf8')).split('\n').filter(Boolean).map(line=>JSON.parse(line));
+  const emit=(...rows:unknown[])=>appendFile(file,rows.map(row=>JSON.stringify(row)+'\n').join(''));
+  const usage=(turn_id:string,response_id:string|null,input_tokens=8,output_tokens:number|null=2,thread_id=thread)=>({
+    type:'token_usage_record',payload:{thread_id,turn_id,response_id,usage:{input_tokens,output_tokens}}
+  });
+  let path=script;
+  const copy=async(dir:string)=>{
+    const target=join(root,dir,'skills','steercards','scripts');
+    await mkdir(target,{recursive:true});
+    path=join(target,'codex-usage.mjs');
+    await copyFile(script,path);
+  };
+  function run(status:number,...args:string[]) {
+    const result=spawnSync(process.execPath,[path,'report',...args,'--json'],{cwd:root,env,encoding:'utf8',timeout:5000});
+    assert.ifError(result.error);
+    assert.equal(result.status,status,result.stdout+result.stderr);
+    assert.doesNotMatch(result.stdout+result.stderr,/PRIVATE/);
+    const data=JSON.parse(result.stdout);
+    assert.equal(data.ok,status===0);
+    return {...data,stderr:result.stderr};
+  }
+  return {root,thread,first,second,install,env,run,emit,usage,calls,copy,file};
+}
+
+test('external reports resolve keys, discover finished turns and replay cumulative usage',async t=>{
+  const {root,thread,first,second,install,env,run,emit,usage,calls}=await external(t);
+  await install('claude-code');
+  await writeFile(join(root,'session_index.jsonl'),JSON.stringify({id:thread,thread_name:'Indexed'})+'\n');
+  await writeFile(join(root,'exec'),JSON.stringify({type:'thread.started',thread_id:thread})+
+    '\n{"type":"turn.completed","usage":{"input_tokens":999}}');
+  await emit(usage(first,'one'),usage(first,'one'),usage(second,'other',7,6,randomUUID()),
+    {type:'event_msg',payload:{type:'token_count',input_tokens:999}},
+    {type:'event_msg',payload:{type:'task_complete',turn_id:first}});
+  const args=['SC-1549','--exec-json','exec','--work','  QA   pass '];
+  const reported=run(0,...args);
+  assert.equal(reported.cardId,101);
+  assert.equal(reported.client,'claude-code');
+  assert.equal(reported.turns[0].completed,true);
+  env.CODEX_THREAD_ID=randomUUID();
+  env.REPLY=JSON.stringify({ok:true,data:{applied:false}});
+  assert.equal(run(0,...args,'--thread',thread).turns[0].applied,false);
+  await emit(usage(first,'two',3,1));
+  delete env.REPLY;
+  const profile=randomUUID();
+  run(0,'101','--thread',thread,'--title','Explicit','--profile',profile);
+  const rows=await calls();
+  assert.deepEqual(rows[0].args,['card','SC-1549']);
+  assert.deepEqual(rows[1].args,['call','report_codex_card_usage','--stdin']);
+  assert.deepEqual(rows[1].payload,rows[3].payload);
+  assert.deepEqual(rows[1].payload,{threadId:thread,turnId:first,title:'Indexed',cardId:101,revision:1,
+    input:8,output:2,partial:false,workItems:[{name:'QA pass',input:8,output:2,partial:false}]});
+  assert.deepEqual(rows[4].payload,{threadId:thread,turnId:first,title:'Explicit',agentProfileId:profile,
+    cardId:101,revision:2,input:11,output:3,partial:false,workItems:[{name:'카드 작업',input:11,output:3,partial:false}]});
+  assert.match(run(1,'SC-99','--thread',thread).error,/lookup/);
+});
+
+test('multi-turn selection, partial snapshots, preflight and failed batch retry',async t=>{
+  const {root,thread,first,second,install,env,run,emit,usage,calls,file}=await external(t);
+  await install('generic');
+  await emit(usage(first,'a'),usage(second,'b',0,null),usage(second,null));
+  await appendFile(file,'{"PRIVATE"');
+  const args=['101','--thread',thread];
+  assert.match(run(1,...args).error,/--all-turns/);
+  assert.match(run(1,...args,'--turn',randomUUID()).error,/No usage/);
+  const preview=run(0,...args,'--turn',second,'--dry-run');
+  assert.match(preview.stderr,/Incomplete/);
+  assert.equal(preview.turns.length,1);
+  assert.ok(!('applied' in preview.turns[0]));
+  assert.deepEqual(preview.turns[0].payload,{threadId:thread,turnId:second,title:'Codex',cardId:101,revision:2,
+    input:0,output:null,partial:true,workItems:[{name:'카드 작업',input:0,output:null,partial:true}]});
+  const dir=join(root,'.steercards','usage',thread);
+  await assert.rejects(readFile(dir),{code:'ENOENT'});
+  await mkdir(dir,{recursive:true});
+  const binding=join(dir,second+'.json');
+  await writeFile(binding,JSON.stringify({boundaries:[{ids:[101,102]}]}));
+  assert.match(run(1,...args,'--all-turns').error,/Interactive/);
+  assert.deepEqual(await calls(),[]);
+  await rm(binding);
+  env.FAIL_TURN=second;
+  const failed=run(1,...args,'--all-turns');
+  assert.equal(failed.turns[0].applied,true);
+  assert.match(failed.turns[1].error,/CODEX_USAGE_CONFLICT/);
+  delete env.FAIL_TURN;
+  const retry=run(0,...args,'--all-turns');
+  assert.deepEqual(retry.turns.map((turn:any)=>turn.turnId),[first,second]);
+  const rows=await calls();
+  assert.deepEqual(rows.slice(0,2),rows.slice(2));
+});
+
+test('invalid input and untrusted launcher output fail without leaking details',async t=>{
+  const {root,thread,first,install,env,run,emit,usage,calls,file}=await external(t);
+  await install('grok-bot');
+  env.CODEX_THREAD_ID=thread;
+  const args=['3','--thread',thread];
+  await emit({type:'event_msg',payload:{type:'task_started',turn_id:first}});
+  assert.match(run(1,...args).error,/No usage/);
+  assert.match(run(1,'3','--thread',randomUUID()).error,/rollout/);
+  await emit(usage(first,'a'));
+  for(const bad of [['3'],['0','--thread',thread],['SC-1549','--thread',thread,'--dry-run'],
+    [...args,'--thread',randomUUID()],[...args,'--turn',first,'--all-turns'],[...args,'--work',' '],
+    [...args,'--title','x'.repeat(161)],[...args,'--profile','AAAAAAAA-AAAA-AAAA-AAAA-AAAAAAAAAAAA'],
+    [...args,'--client','../PRIVATE'],[...args,'--PRIVATE']]) run(1,...bad);
+  const started=(id:string)=>JSON.stringify({type:'thread.started',thread_id:id});
+  for(const line of ['{}','{PRIVATE',started(randomUUID()),started(thread)+'\n'+started(randomUUID())]){
+    await writeFile(join(root,'exec'),line);
+    run(1,...args,'--exec-json','exec');
+  }
+  assert.deepEqual(await calls(),[]);
+  for(const reply of ['PRIVATE','{"ok":true}','{"isError":true,"structuredContent":{"ok":true,"data":{"applied":true}}}']){
+    env.REPLY=reply;
+    assert.ok(run(1,...args).turns[0].error);
+  }
+  delete env.REPLY;
+  const second=randomUUID();
+  await emit(usage(second,'b',Number.MAX_SAFE_INTEGER),usage(second,'c',1));
+  const before=await calls();
+  assert.match(run(1,...args,'--all-turns').error,/range/);
+  assert.deepEqual(await calls(),before);
+  await appendFile(file,'PRIVATE\n');
+  run(1,...args);
+});
+
+test('only canonical launchers qualify, with directory preference and explicit aliases',async t=>{
+  const {thread,first,install,run,emit,usage,copy}=await external(t);
+  await emit(usage(first,'a'));
+  const args=['3','--thread',thread,'--dry-run'];
+  await install('other');
+  assert.match(run(1,...args).error,/setup/);
+  await install('grok-bot');
+  assert.equal(run(0,...args).client,'grok-bot');
+  await install('cursor');
+  assert.match(run(1,...args).error,/--client/);
+  await copy('.cursor');
+  assert.equal(run(0,...args).client,'cursor');
+  await copy('.claude');
+  assert.equal(run(0,...args).client,'grok-bot');
+  await install('claude-code');
+  assert.match(run(1,...args).error,/--client/);
+  await install('codex');
+  for(const alias of ['codex-cli','codex-app']) assert.equal(run(0,...args,'--client',alias).client,'codex');
 });
