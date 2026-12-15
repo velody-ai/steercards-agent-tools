@@ -272,7 +272,8 @@ test('compact and full local MCP modes expose their contract and preserve upstre
         : { name: 'read_card', arguments: { id: 17 } } }, CallToolResultSchema);
       assert.deepEqual(called, success);
       const resources = await client.listResources();
-      assert.equal(resources.resources.length, 13);
+      assert.equal(resources.resources.length, 14);
+      assert.ok(resources.resources.some(resource => resource.uri === "steercards://guide/split-card"));
       assert.ok(resources.resources.some(resource => resource.uri === "steercards://guide/codex-usage"));
       assert.ok(resources.resources.some(resource => resource.uri === "steercards://guide/code-mode"));
       const guide = await client.readResource({ uri: 'steercards://guide/overview' });
@@ -311,7 +312,7 @@ test('real stdio transport keeps stdout as MCP frames and closes upstream on EOF
 
 test('guides reject path traversal and support each documented topic', async () => {
   await assert.rejects(getGuide('../../etc/passwd'), /Unknown guide topic/);
-  for (const topic of ['overview', 'discovery', 'exploration', 'cards', 'profiles', 'claims-runs', 'context', 'files', 'collaboration']) {
+  for (const topic of ['overview', 'discovery', 'exploration', 'cards', 'split-card', 'profiles', 'claims-runs', 'context', 'files', 'collaboration', 'card-work', 'codex-usage', 'setup', 'code-mode']) {
     assert.ok((await getGuide(topic)).length > 30);
   }
 });

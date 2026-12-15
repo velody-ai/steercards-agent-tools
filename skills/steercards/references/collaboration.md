@@ -28,6 +28,10 @@ For `list_card_feed`, `tab:all` excludes duplicate comment-created/deleted activ
 
 Only one of `before`, `after`, `pageCursor`, `refreshKeys` is allowed per call. Preserve opaque cursors and reset them if target/filter/limit changes. Page history with `nextBefore`; sync with `syncCursor` then drain `nextAfter` before committing the new sync cursor. Refresh cursors/keys update known rows only and do not advance the sync baseline. Merge by `(type,item.id)`, apply `removedKeys`, and do not count overlap as new activity. Deleted comments may retain an empty body plus deletion metadata.
 
+## Propose a split
+
+For an agent-initiated [split](split-card.md), use `propose_split` with the parent `card`, human `assignee`, `reason`, children with full descriptions, relations and a stable `clientRequestId`. Check `get_human_check` for `splitProposal.status` and `createdCards`. The server creates children on approval. `approve_with_bodies` also approves their initial bodies. Never create them again.
+
 ## Ask a person to verify
 
 `request_human_check` names a real workspace member, prod/local environment and action/expected-result steps. It creates an item in the person's check inbox. Optional pass/fail business-status transitions must reflect the intended task. Query `list_human_checks` / `get_human_check` for actual verdicts and evidence. Creating the request is not a passed check, and "human check" is not a board status to invent.
@@ -50,7 +54,7 @@ Call `clear_agent_status` before completing, abandoning or handing off the attem
 
 ## Reserve shared resources
 
-Discover `reserve_resource`, `release_resource` and `list_reservations` for shared paths, keys or sequence numbers. Exclusive key/sequence conflicts identify the existing card; overlapping path globs may be stored with warnings rather than denied. Examine the returned data's own success/conflict fields, not only the outer product envelope.
+Discover `reserve_resource`, `release_resource` and `list_reservations` for shared paths, keys or sequence numbers. Exclusive key/sequence conflicts identify the existing card; overlapping paths warn when both reservations are ordinary. Use `exclusive: true` on a path to reject overlaps in either direction. Pass the current `claimFence` when reserving or releasing on a claimed card. Examine the returned data's own success/conflict fields, not only the outer product envelope.
 
 `name:next` issues a sequence above its floor; migration numbering uses the server's current migration floor. Releasing does not imply the same number will be reissued. Reservations become inactive when expired, archived or in a complete status section. A reservation coordinates edits; it does not replace a claim or lock an external filesystem.
 

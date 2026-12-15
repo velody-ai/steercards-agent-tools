@@ -1,6 +1,6 @@
 ---
 name: steercards
-description: Find, read and work on Steercards cards and manage workspaces through the project CLI. Use for requested board operations or substantive work tracked in Steercards.
+description: Find, read and work on Steercards cards and manage workspaces through the project CLI. Use for requested board operations or substantive work tracked in Steercards, including deciding whether and how to split a card ("split this card", "break this down", "이 카드 쪼개줘").
 ---
 
 # Steercards
@@ -20,6 +20,8 @@ Check the default identity with `profile show` and verify read access with `doct
 Use the user's workspace ID and card key. Search and card reads print JSON. Report source links, scope and incomplete results. Use [exploration](references/exploration.md) for board filters, evidence and cursor continuation.
 
 When asked to **work on** a card, read its context and [card work](references/card-work.md). Check ownership, use `set_agent_status`, keep the card updated and finish with `clear_agent_status`. For claims and fences see [claims and runs](references/claims-runs.md). Use the board for requested operations and substantive implementation. Handle ordinary chat and quick edits directly.
+
+When asked to **split, break down or decompose** a card (or a failed run suggests it), read [split card](references/split-card.md) first. Decide whether to split at all; keeping the card whole is often right. A direct request to split a card is the approval: create the children and report. A split you start yourself needs approval first.
 
 **Interactive Codex usage during card work.** At the start of every assigned turn and before switching to another card, run `node .agents/skills/steercards/scripts/codex-usage.mjs bind CARD_ID "short conversation title" "work name"` with the resolved numeric ID. Multiple cards in one workspace can share a turn. Keep the same profile. Use a short non-sensitive name in the user's language, e.g. “서버 구현” or “QA”. To change work on the current card use `node .agents/skills/steercards/scripts/codex-usage.mjs work CARD_ID "new work name"`. Keep repeated work names consistent. Looking up a card does not switch tasks.
 
