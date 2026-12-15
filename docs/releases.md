@@ -2,6 +2,13 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.13.0 카드 분할 스킬 (SC-1577)
+
+- 카드의 완료 조건과 미해결 질문을 점검하고, 독립적으로 검증할 수 있는 결과를 기준으로 분할 여부를 판단합니다.
+- 사용자가 직접 분할을 요청하면 하위 카드와 의존 관계를 한 번에 만듭니다. 에이전트가 먼저 제안하면 확인함에서 사람이 승인한 뒤 서버가 생성합니다.
+- 병렬 작업은 경로를 독점 예약하고, 카드 예산 초과 시에는 남은 작업만 다시 검토합니다.
+- npm에 0.13.0을 게시하고 설치 및 분할 가이드를 검증한 뒤 앱 연결 가이드의 설치 버전을 갱신합니다.
+
 ## 0.12.0 외부 Codex 사용량 보고 (SC-1549)
 
 - 다른 에이전트가 실행한 Codex 작업도 `codex-usage.mjs report SC-1549 --exec-json FILE --json`으로 카드에 보고할 수 있습니다. `--thread`로 대화를 직접 지정하고 `--turn` 또는 `--all-turns`로 보고할 범위를 선택합니다.

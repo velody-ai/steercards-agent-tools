@@ -209,7 +209,7 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
     const setupArgs = ['setup', '--client', 'cursor', '--cwd', upgradeProject];
     const report = json(await run(bin, setupArgs, { cwd: consumer }));
     assert.equal(report.status, 'updated');
-    for (const path of ['references/codex-usage.md', 'scripts/codex-usage.mjs']) {
+    for (const path of ['references/codex-usage.md', 'references/split-card.md', 'scripts/codex-usage.mjs']) {
       assert.deepEqual(await readFile(join(report.paths.skill, path)), await readFile(join(installedRoot, 'skills', 'steercards', path)));
     }
     assert.equal(report.paths.skills.steercards, report.paths.skill);
@@ -510,6 +510,7 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
       json(await run(bin, ['skill', 'export', '--output', zip], { cwd: consumer }));
       const files = unzipSync(await readFile(zip));
       assert.equal(strFromU8(files['steercards/references/cards.md']), await readFile(join(root, 'skills/steercards/references/cards.md'), 'utf8'));
+      assert.equal(strFromU8(files['steercards/references/split-card.md']), await readFile(join(root, 'skills/steercards/references/split-card.md'), 'utf8'));
       assert.match(strFromU8(files['steercards/SKILL.md']), /archive_cards/);
       assert.match(strFromU8(files['steercards/references/codex-usage.md']), /--exec-json/);
     } finally {

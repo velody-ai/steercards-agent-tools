@@ -7,7 +7,7 @@ Access Steercards from a project shell with Node.js 22 or later. Use the Agent c
 Store `STEERCARDS_AGENT_KEY` in the project environment or its gitignored `.env`. From the project directory run:
 
 ```sh
-npx -y -- @steercards/agent-tools@0.12.0 setup --client codex --cwd .
+npx -y -- @steercards/agent-tools@0.13.0 setup --client codex --cwd .
 node -- .steercards/cli/codex.mjs doctor --connect
 node -- .steercards/cli/codex.mjs call list_workspaces
 ```
@@ -48,8 +48,8 @@ Grok Bot은 기존에 읽을 수 있는 Claude Code 스킬 경로를 사용합�
 이미 키가 있다면 프로젝트에서 해당 명령 하나만 실행하고 위 표의 명령으로 연결을 확인하세요. 아래 명령은 `.env`를 변경하지 않습니다.
 
 ```sh
-npx -y -- @steercards/agent-tools@0.12.0 setup --client grok-bot --cwd .
-npx -y -- @steercards/agent-tools@0.12.0 setup --client generic --cwd .
+npx -y -- @steercards/agent-tools@0.13.0 setup --client grok-bot --cwd .
+npx -y -- @steercards/agent-tools@0.13.0 setup --client generic --cwd .
 ```
 
 ## Read and update cards

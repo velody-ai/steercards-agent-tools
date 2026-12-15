@@ -14,6 +14,10 @@ Describe tools before constructing writes: card references and property values s
 - Archive removes a card from active board results while retaining content. Use `list_archived_cards` and `restore_card` for recovery. Permanent deletion has different consequences.
 - `list_card_versions` and `get_card_version` inspect immutable title/body history. `restore_card_version` uses current `expectedContentRevision`; it does not restore deleted binary files or other card fields.
 
+## Create child cards
+
+Use `create_card` with `parentCard` and a stable `clientRequestId` for one child. For an atomic split, describe `create_cards` and pass `boardId`, a same-board `parentCard` key or number, `clientRequestId`, and 1–20 `cards` with unique `ref`, `title`, optional `description` and `propertyValues`. Optional `relations` use those refs as `from` and `to` for acyclic `blocks` or symmetric `relates`. Include the current parent `claimFence` when claimed and use `expectedParentContentRevision` to protect the plan. Retry only identical input with the same key. Stop at depth 3. An agent-linked child requires human approval of its current body before further splitting. Choose an initial status that does not require approval. For the decision and approval flow, see [split card](split-card.md).
+
 ## Archive several cards
 
 Discover and describe `archive_cards` for a bulk archive. Keep the user's selected board and explicit card list; do not turn a filter, page or a range of card numbers into permission to archive more cards. Freeze the intended list before calling and split more than 100 items into explicit batches without broadening the scope.
@@ -50,6 +54,8 @@ Respect workflow transition errors and approval requirements. `proceedUnapproved
 
 Search/describe `link_cards`, `unlink_cards`, `list_relations` for parents, children, blockers and related cards. Relationship types, cycle checks and dependency constraints come from live schemas. Read child/blocker progress before treating related work as finished.
 
-Spec utilities (`get_spec`, `list_specs`, `export_spec_markdown`, `update_spec_section`) operate on cards. Prefer a section update with `expectedUpdatedAt` for a focused document edit; ambiguous headings and stale timestamps require reconciliation. These utilities do not impose an approval or development methodology.
+Spec utilities (`get_spec`, `lint_card`, `list_specs`, `export_spec_markdown`, `update_spec_section`) operate on cards. Prefer a section update with `expectedUpdatedAt` for a focused document edit; ambiguous headings and stale timestamps require reconciliation. These utilities do not impose an approval or development methodology.
+
+Use read-only `lint_card` with `card` or `cardId` to check scope, exclusions, unanswered planning questions, template placeholders and acceptance criteria. Review `summary` and `findings` before splitting work. Warnings also set `ready` to false. Under each AC item, indent a `검증:` or `verify:` line to describe how to test it. Read the optional method in `get_spec` at `spec.acceptanceCriteria[].verify`. Link checks in `submit_completion_report` via `content.verifications[].acIds` using distinct IDs from the current card.
 
 Workspace/project/board create, rename and delete tools are also discovered here. Workspace deletion requires the exact current confirmation name and permanently removes descendants. A lost delete response is resolved by rereading the listing. Renaming project prefixes can be rate limited and old aliases are finite; use current canonical keys.
