@@ -3,7 +3,7 @@ import { execFile } from 'node:child_process';
 import { promisify } from 'node:util';
 import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
-import { createServer } from 'node:http';
+import { createServer, type ServerResponse } from 'node:http';
 import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
@@ -22,7 +22,12 @@ const event = (seq: number) => ({ type: 'event', seq, kind: 'mention', card: { i
 const done = { type: 'replay_done', latestSeq: 12, hasMore: false, nextAfterSeq: 12 };
 const send = (socket: WebSocket, frame: object) => socket.send(JSON.stringify(frame));
 
-async function fixture(t: TestContext, start: (socket: WebSocket, index: number) => void = () => {}) {
+const receiptPath = '/api/agent-profiles/' + profileId + '/delivery/receipt';
+const eventId = '22222222-2222-4222-8222-222222222222';
+const assignment = { ...event(11), kind: 'assignment', deliveryId: '502', eventId };
+
+async function fixture(t: TestContext, start: (socket: WebSocket, index: number) => void = () => {},
+  receipt?: (res: ServerResponse) => void) {
   const requests: any[] = [];
   const upgrades: URL[] = [];
   const wss = new WebSocketServer({ noServer: true });
@@ -33,7 +38,10 @@ async function fixture(t: TestContext, start: (socket: WebSocket, index: number)
     const body = JSON.parse(raw);
     requests.push({ path: req.url, method: req.method, headers: req.headers, body });
     res.setHeader('Content-Type', 'application/json');
-    if (req.url === '/api/mcp') {
+    if (req.url === receiptPath) {
+      if (receipt) receipt(res);
+      else res.end(JSON.stringify({ ...body, receivedAt: new Date().toISOString(), newlyReceived: true }));
+    } else if (req.url === '/api/mcp') {
       if (body.id === undefined) { res.writeHead(202).end(); return; }
       const result = body.method === 'initialize'
         ? { protocolVersion: body.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'test', version: '1' } }
@@ -219,6 +227,70 @@ test('heartbeat, reconnect cursor, paginated replay and acknowledgements stay or
   assert.deepEqual(upgrades.map(url => url.searchParams.get('afterSeq')), ['10', '11']);
   assert.deepEqual(received, [11, 12, 13]);
   assert.deepEqual(frames, [{ type: 'ack', seq: 11 }, { type: 'ack', seq: 12 }, { type: 'resume', afterSeq: 12 }, { type: 'ack', seq: 13 }]);
+});
+
+test('Live Link sends receipts before assignments and comment mentions only', { timeout: 5000 }, async t => {
+  const mention = { ...assignment, kind: 'mention', deliveryId: '503', data: { commentId: 7 } };
+  const events = [
+    assignment, mention, { ...mention, data: {} }, { ...mention, kind: 'answer' }, { ...mention, kind: 'handoff' },
+    { ...assignment, deliveryId: undefined }, { ...assignment, eventId: undefined },
+    ...['0', '-1', '1.5', 502].map(deliveryId => ({ ...assignment, deliveryId })),
+    { ...assignment, eventId: 'invalid' },
+  ];
+  const acks: object[] = [];
+  const { baseUrl, requests } = await fixture(t, socket => {
+    socket.on('message', raw => acks.push(JSON.parse(raw.toString())));
+    events.forEach((value, i) => send(socket, { ...value, seq: 11 + i }));
+    send(socket, done);
+  });
+  const handled: number[] = [];
+  await listenLiveLink({ baseUrl, ...pairing, untilReplayDone: true, onEvent: value => {
+    handled.push(value.seq);
+    assert.equal(requests.length, Math.min(handled.length, 2));
+  } });
+  assert.deepEqual(handled, events.map((_, i) => 11 + i));
+  assert.deepEqual(acks, handled.map(seq => ({ type: 'ack', seq })));
+  assert.equal(requests.length, 2);
+  for (const [i, req] of requests.entries()) {
+    assert.equal(req.method, 'POST');
+    assert.equal(req.path, receiptPath);
+    assert.ok(req.headers.authorization === 'Bearer ' + token);
+    assert.equal(req.headers['x-agent-profile-id'], profileId);
+    assert.equal(req.headers['content-type'], 'application/json');
+    assert.deepEqual(req.body, { workspaceId: 42, deliveryId: events[i].deliveryId, eventId });
+  }
+});
+
+for (const failure of ['HTTP 500', 'HTTP 409', 'redirect', 'network error', 'timeout']) {
+  test('receipt ' + failure + ' still allows execution and ack', { timeout: 7000 }, async t => {
+    const steps: unknown[] = [];
+    const { baseUrl, requests } = await fixture(t, socket => {
+      socket.on('message', raw => steps.push(JSON.parse(raw.toString())));
+      send(socket, assignment);
+    }, res => {
+      steps.push('receipt');
+      if (failure === 'timeout') return;
+      if (failure === 'network error') res.destroy();
+      else if (failure === 'redirect') res.writeHead(307, { Location: '/unexpected' }).end();
+      else res.writeHead(failure === 'HTTP 500' ? 500 : 409).end('private response');
+    });
+    await listenLiveLink({ baseUrl, ...pairing, once: true, onEvent: () => { steps.push('handled'); } });
+    assert.equal(requests.length, 1);
+    assert.deepEqual(steps, ['receipt', 'handled', { type: 'ack', seq: 11 }]);
+  });
+}
+
+test('a successful receipt does not acknowledge a failed handler', { timeout: 5000 }, async t => {
+  const acks: object[] = [];
+  const { baseUrl, requests } = await fixture(t, socket => {
+    socket.on('message', raw => acks.push(JSON.parse(raw.toString())));
+    send(socket, assignment);
+  });
+  await assert.rejects(listenLiveLink({ baseUrl, ...pairing, once: true, onEvent: () => {
+    assert.equal(requests.length, 1);
+    throw new Error('handler rejected event');
+  } }), /handler rejected event/);
+  assert.deepEqual(acks, []);
 });
 
 test('exec receives JSON on stdin and must succeed before ack', { timeout: 5000 }, async t => {

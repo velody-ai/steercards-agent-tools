@@ -2,6 +2,11 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.18.0 Live Link 실행 전 수신 확인 (SC-1633)
+
+- 담당자 지정이나 댓글 멘션을 받으면 프롬프트 실행 전에 수신 확인(receipt)을 보냅니다. 담당자 지정은 카드 화면에 “에이전트가 응답했습니다” 알림으로, 댓글 멘션은 해당 댓글에 “읽음”으로 표시됩니다.
+- 수신 확인이 실패하거나 3초 안에 응답이 없어도 이벤트를 처리합니다. 완료 확인(ack)은 기존처럼 이벤트 처리가 성공한 뒤에만 보냅니다.
+
 ## 0.17.0 Live Link Codex 데스크톱 카드별 세션 (SC-1631)
 
 - macOS·Windows에서 Codex 데스크톱(Codex 구성요소가 포함된 ChatGPT 앱 포함)이 설치된 경우에만, 새 카드의 첫 멘션을 `codex app-server --stdio`로 실행해 프로젝트 목록에서 찾을 수 있는 영구 대화를 만들고 카드 키와 제목으로 이름을 붙입니다. 앱을 실행하거나 딥링크를 열지 않습니다.
