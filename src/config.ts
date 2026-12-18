@@ -49,7 +49,7 @@ export function validateMcpUrl(value: string): string {
 }
 
 /** Read one selected file only; do not traverse parents or hydrate process.env. */
-export async function loadConfig(options: ConfigOptions = {}): Promise<Config> {
+export async function readEnvironment(options: ConfigOptions = {}) {
   const cwd = resolve(options.cwd ?? process.cwd());
   try {
     if (!(await stat(cwd)).isDirectory()) throw new Error();
@@ -65,14 +65,25 @@ export async function loadConfig(options: ConfigOptions = {}): Promise<Config> {
   }
   const env = options.env ?? process.env;
   const projectKey = options.preferProjectFile && file.STEERCARDS_AGENT_KEY !== undefined;
-  const fromEnvironment = !projectKey && env.STEERCARDS_AGENT_KEY !== undefined;
-  const agentKey = fromEnvironment ? env.STEERCARDS_AGENT_KEY : file.STEERCARDS_AGENT_KEY;
+  const get = (name: string) => projectKey ? file[name] : env[name] ?? file[name];
+  const fromShell = (name: string) => !projectKey && env[name] !== undefined;
+  return { cwd, envFile, get, fromShell };
+}
+
+export async function loadConfig(options: ConfigOptions = {}): Promise<Config> {
+  return configFromEnvironment(await readEnvironment(options), options.url);
+}
+
+export function configFromEnvironment(source: Awaited<ReturnType<typeof readEnvironment>>, endpoint?: string): Config {
+  const { cwd, envFile, get, fromShell } = source;
+  const fromEnvironment = fromShell('STEERCARDS_AGENT_KEY');
+  const agentKey = get('STEERCARDS_AGENT_KEY');
   if (!agentKey || /\s/.test(agentKey)) {
     throw new ConfigError('Set STEERCARDS_AGENT_KEY to a nonempty Agent Key without whitespace.');
   }
-  const url = validateMcpUrl(options.url ?? (projectKey ? file.STEERCARDS_MCP_URL ?? DEFAULT_MCP_URL : env.STEERCARDS_MCP_URL ?? file.STEERCARDS_MCP_URL ?? DEFAULT_MCP_URL));
-  const shellProfile = !projectKey && env.STEERCARDS_AGENT_PROFILE_ID !== undefined;
-  const agentProfileId = shellProfile ? env.STEERCARDS_AGENT_PROFILE_ID : file.STEERCARDS_AGENT_PROFILE_ID;
+  const url = validateMcpUrl(endpoint ?? get('STEERCARDS_MCP_URL') ?? DEFAULT_MCP_URL);
+  const shellProfile = fromShell('STEERCARDS_AGENT_PROFILE_ID');
+  const agentProfileId = get('STEERCARDS_AGENT_PROFILE_ID');
   if (agentProfileId && !profileIdPattern.test(agentProfileId)) {
     const fix = shellProfile ? 'Correct or unset the environment variable.' : 'Fix the selected file or use profile set or profile clear for the project .env.';
     throw new ConfigError(`STEERCARDS_AGENT_PROFILE_ID must be a lowercase UUID. ${fix}`);

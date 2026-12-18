@@ -10,6 +10,9 @@ function cli(args: string[], input?: string) {
   const env = { ...process.env };
   delete env.STEERCARDS_AGENT_KEY;
   delete env.STEERCARDS_MCP_URL;
+  delete env.STEERCARDS_AGENT_PROFILE_ID;
+  delete env.STEERCARDS_BASE_URL;
+  delete env.STEERCARDS_WORKSPACE_ID;
   return spawnSync(process.execPath, ['--import', 'tsx', 'src/cli.ts', ...args], { cwd: root, env, input, encoding: 'utf8', timeout: 10000 });
 }
 
@@ -195,5 +198,21 @@ test('code setup keeps final JSON on stdout and safe progress on stderr for pend
   for (const flag of ['--confirm-existing-key', '--keep-agent-key']) {
     assert.equal(cli(['setup', '--client', 'cursor', flag]).status, 1);
     assert.equal(cli(['doctor', flag]).status, 1);
+  }
+});
+
+test('CLI documents Live Link and rejects invalid arguments before connecting', () => {
+  const help = cli(['connect', '--help']);
+  assert.match(help.stdout, /steercards connect CODE/);
+  assert.match(help.stdout, /steercards listen/);
+  for (const args of [
+    ['connect'], ['connect', '12345x'], ['connect', '123456', '--workspace', '1'],
+    ['listen', 'extra'], ['listen', '--workspace', '0'], ['listen', '--save'],
+    ['listen', '--after-seq', '-1'], ['doctor', '--once'],
+  ]) {
+    const result = cli(args);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(JSON.parse(result.stderr).ok, false);
   }
 });

@@ -3,6 +3,7 @@ import { parseArgs } from 'node:util';
 import { readFile } from 'node:fs/promises';
 import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
+import { liveCommand } from './live-command.js';
 import { loadConfig } from './config.js';
 import { diagnose, profileStatus, updateProjectProfile, validateSelector } from './profiles.js';
 import { Runtime } from './runtime.js';
@@ -20,6 +21,12 @@ const help = `Steercards agent tools ${packageInfo.version}
 steercards setup [--client CLIENT] [--local | --npx] [--dry-run]
   [--setup-code-stdin] [--confirm-existing-key] [--keep-agent-key | --replace-agent-key]
   [--agent-profile <uuid|handle|@handle> [--workspace ID]]
+steercards connect CODE [--device-name NAME] [--save]
+steercards listen [--workspace ID]
+  Live Link options: [--base-url URL] [--exec COMMAND] [--once] [--until-replay-done] [--after-seq N]
+  npx -y -- @steercards/agent-tools connect 012345
+  npx -y -- @steercards/agent-tools listen --workspace 42
+  Events go to stdout as JSONL. --save replaces the project .env key and profile.
 steercards profile show
 steercards profile set <uuid|handle|@handle> [--workspace ID]
 steercards profile clear
@@ -109,6 +116,8 @@ let secret = process.env.STEERCARDS_AGENT_KEY;
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Steercards agent tools require Node.js 22 or newer. Install a supported Node.js version, then rerun setup.');
   const { values, positionals } = parseArgs({ allowPositionals: true, strict: true, options: {
+    'base-url': { type: 'string' }, 'device-name': { type: 'string' }, save: { type: 'boolean' },
+    once: { type: 'boolean' }, exec: { type: 'string' }, 'after-seq': { type: 'string' }, 'until-replay-done': { type: 'boolean' },
     'project-file': { type: 'boolean' }, cwd: { type: 'string' }, 'env-file': { type: 'string' }, url: { type: 'string' }, mode: { type: 'string' },
     write: { type: 'boolean' }, json: { type: 'string' }, file: { type: 'string' }, stdin: { type: 'boolean' },
     client: { type: 'string' }, global: { type: 'boolean' }, output: { type: 'string' }, skill: { type: 'string' },
@@ -125,6 +134,23 @@ async function main() {
   if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
   const [command, name, ...extra] = positionals;
   const options = { preferProjectFile: values['project-file'], cwd: values.cwd, envFile: values['env-file'], url: values.url };
+  const liveFlags = ['base-url', 'once', 'exec', 'after-seq', 'until-replay-done'];
+  const pairingFlags = ['device-name', 'save'];
+  if (command === 'connect' || command === 'listen') {
+    const pairing = command === 'connect';
+    if (pairing && (!name || !/^\d{6}$/.test(name) || extra.length)) throw new Error('Usage: steercards connect CODE (six-digit pairing code)');
+    if (!pairing && name !== undefined) throw new Error('Usage: steercards listen [--workspace ID]');
+    const allowed = ['project-file', 'cwd', 'env-file', 'url', ...liveFlags, ...(pairing ? pairingFlags : ['workspace'])];
+    for (const key of Object.keys(values)) {
+      if (!allowed.includes(key)) throw new Error('--' + key + ' is unsupported for ' + command + '.');
+    }
+    return liveCommand({ ...options, code: name, workspace: values.workspace, baseUrl: values['base-url'],
+      deviceName: values['device-name'], save: values.save, exec: values.exec, once: values.once,
+      afterSeq: values['after-seq'], untilReplayDone: values['until-replay-done'] });
+  }
+  if (Object.keys(values).some(key => liveFlags.includes(key) || pairingFlags.includes(key))) {
+    throw new Error('Live Link options require connect or listen.');
+  }
   const setting = command === 'profile' && name === 'set';
   const selector = values['agent-profile'];
   if (selector !== undefined && command !== 'setup') throw new Error('--agent-profile is only supported by setup.');

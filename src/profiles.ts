@@ -53,6 +53,10 @@ function onlyWorkspace(data: Product['data']) {
   return list[0].id;
 }
 
+export async function singleWorkspace(runtime: Runtime, key: string) {
+  return onlyWorkspace(checked(await runtime.callTool('list_workspaces'), key));
+}
+
 async function profiles(runtime: Runtime, key: string, workspaceId: number) {
   const list = checked(await runtime.callTool('list_agent_profiles', { workspaceId }), key)?.profiles;
   if (!Array.isArray(list)) throw new Error('Invalid list_agent_profiles response.');
@@ -98,7 +102,7 @@ export function validateSelector(selector: string) {
 async function resolveHandle(config: Config, selector: string, workspaceId: number | undefined, signal: AbortSignal) {
   const runtime = new Runtime(config, { signal });
   try {
-    workspaceId ??= onlyWorkspace(checked(await runtime.callTool('list_workspaces'), config.agentKey));
+    workspaceId ??= await singleWorkspace(runtime, config.agentKey);
     const list = await profiles(runtime, config.agentKey, workspaceId);
     const matches = list.filter(item => item.handle === selector.replace(/^@/, ''));
     if (!matches.length) throw new Error('Profile handle not found. Check --workspace ID.');
