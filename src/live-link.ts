@@ -12,6 +12,8 @@ export interface LiveEvent {
   type: 'event';
   seq: number;
   kind?: string;
+  deliveryId?: string;
+  eventId?: string;
   workspaceId?: number;
   data?: { commentId?: number | string };
   card?: { id?: number; identifier?: string; title?: string };
@@ -44,10 +46,10 @@ function headers(connection: Connection) {
   return { Authorization: 'Bearer ' + connection.token, 'X-Agent-Profile-Id': connection.profileId };
 }
 
-async function request(url: URL, method: string, body: object, auth?: Record<string, string>) {
+async function request(url: URL, method: string, body: object, auth?: Record<string, string>, signal = AbortSignal.timeout(15000)) {
   try {
     return await fetch(url, {
-      method, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(15000),
+      method, body: JSON.stringify(body), redirect: 'error', signal,
       headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...auth },
     });
   } catch { throw new Error('Live Link request failed. Check the server address and connection.'); }
@@ -106,6 +108,23 @@ export async function registerSocketDelivery(connection: Connection) {
   const response = await request(url, 'PUT', { workspaceId: connection.workspaceId, kind: 'socket' }, headers(connection));
   await response.body?.cancel();
   if (!response.ok) throw new Error(`Socket registration failed (HTTP ${response.status}).`);
+}
+
+async function sendReceipt(options: ListenOptions, event: LiveEvent) {
+  const { kind, data, deliveryId, eventId } = event;
+  if (options.signal?.aborted || !(kind === 'assignment' || (kind === 'mention' && data?.commentId))) return;
+  if (typeof deliveryId !== 'string' || !/^[1-9]\d*$/.test(deliveryId)
+    || typeof eventId !== 'string' || !profileIdPattern.test(eventId.toLowerCase())) return;
+
+  try {
+    const url = new URL('/api/agent-profiles/' + encodeURIComponent(options.profileId) + '/delivery/receipt', validateMcpUrl(options.baseUrl));
+    const timeout = AbortSignal.timeout(3000);
+    const signal = options.signal ? AbortSignal.any([options.signal, timeout]) : timeout;
+    const response = await request(url, 'POST', { workspaceId: options.workspaceId, deliveryId, eventId }, headers(options), signal);
+    await response.body?.cancel();
+  } catch {
+    // Receipt failures must never prevent execution or completion acknowledgement.
+  }
 }
 
 function handleEvent(options: ListenOptions, event: LiveEvent, line: string) {
@@ -217,6 +236,8 @@ export async function listenLiveLink(options: ListenOptions) {
         } else if (frame.type === 'event') {
           const { seq } = frame;
           if (!sequence(seq) || !seq) throw new Error('Invalid event sequence.');
+          await sendReceipt(options, frame);
+          if (signal?.aborted) return;
           await emitEvent(options, frame);
           if (socket.readyState !== WebSocket.OPEN) break;
           const sent = await new Promise<boolean>(resolve => {

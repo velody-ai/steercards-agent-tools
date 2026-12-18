@@ -9,6 +9,8 @@ Use `/steercard-connect-bot <handle>` in Claude Code or `$steercard-connect-bot 
 
 Run from the project root with Node.js 22+. Reuse the existing `.env` `STEERCARDS_AGENT_KEY`. Never create or replace a key for a handle. Both `connect <handle>` and `listen --handle <handle>` accept `codex` or `@codex`. Add `--workspace ID` if needed. With a handle, `--save-env` saves only the profile. With a saved profile, use `listen --once` or `listen --runner auto`.
 
+Before processing an assignment or a comment mention, the listener tries to send a receipt. A read indicator confirms delivery only. The listener continues if the receipt fails and sends a completion acknowledgement only after successful processing.
+
 ## Mode A — Handle mentions in this chat
 
 Use this mode in Codex (app or CLI), Claude Code or another shell-enabled chat.
