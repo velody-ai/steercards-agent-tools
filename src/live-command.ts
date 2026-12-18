@@ -1,5 +1,6 @@
 import { DEFAULT_MCP_URL, configFromEnvironment, readEnvironment, validateMcpUrl, type Config, type ConfigOptions } from './config.js';
 import { exchangePairingCode, listenLiveLink, registerSocketDelivery } from './live-link.js';
+import { resolveRunner } from './live-runner.js';
 import { singleWorkspace } from './profiles.js';
 import { Runtime } from './runtime.js';
 import { prepareProjectCredentials } from './setup-credentials.js';
@@ -11,6 +12,9 @@ interface Options extends ConfigOptions {
   deviceName?: string;
   baseUrl?: string;
   exec?: string;
+  runner?: string;
+  newSession?: boolean;
+  sessionStore?: string;
   once?: boolean;
   untilReplayDone?: boolean;
   afterSeq?: string;
@@ -52,12 +56,15 @@ async function register(config: Config, baseUrl: string, workspace?: string) {
 }
 
 export async function liveCommand(options: Options) {
+  if (options.runner !== undefined && options.exec !== undefined) throw new Error('Choose either --runner or --exec, not both.');
+  if (options.sessionStore !== undefined && !options.sessionStore.trim()) throw new Error('--session-store requires a path.');
   if (options.exec !== undefined && !options.exec.trim()) throw new Error('--exec requires a command.');
   if (options.afterSeq !== undefined && (!/^\d+$/.test(options.afterSeq) || !Number.isSafeInteger(Number(options.afterSeq)))) {
     throw new Error('--after-seq must be a nonnegative safe integer.');
   }
   const source = await readEnvironment(options);
   const { get, cwd } = source;
+  const runner = options.runner === undefined ? undefined : await resolveRunner(options.runner, options.env, cwd);
   const baseUrl = new URL(validateMcpUrl(options.baseUrl ?? options.url ?? get('STEERCARDS_BASE_URL') ??
     get('STEERCARDS_MCP_URL') ?? DEFAULT_MCP_URL)).origin;
   const connection = options.code ? await pair(options, baseUrl)
@@ -72,6 +79,7 @@ export async function liveCommand(options: Options) {
   process.once('SIGTERM', abortLiveLink);
   try {
     await listenLiveLink({ ...connection, cwd, exec: options.exec, once: options.once, untilReplayDone: options.untilReplayDone,
+      runner, env: options.env, newSession: options.newSession, sessionStore: options.sessionStore,
       afterSeq: options.afterSeq === undefined ? undefined : Number(options.afterSeq), signal: controller.signal, onStatus });
   } finally {
     process.off('SIGINT', abortLiveLink);

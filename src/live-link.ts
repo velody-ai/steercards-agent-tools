@@ -3,6 +3,7 @@ import { on } from 'node:events';
 import { hostname } from 'node:os';
 import { setTimeout as delay } from 'node:timers/promises';
 import WebSocket from 'ws';
+import { forwardOutput, redact, runAgent, type Runner } from './live-runner.js';
 import { profileIdPattern, validateMcpUrl } from './config.js';
 
 interface Pairing { workspaceId: number; profileId: string; keyId: string; token: string }
@@ -11,6 +12,8 @@ export interface LiveEvent {
   type: 'event';
   seq: number;
   kind?: string;
+  workspaceId?: number;
+  data?: { commentId?: number | string };
   card?: { id?: number; identifier?: string };
   [key: string]: unknown;
 }
@@ -19,6 +22,11 @@ export interface ListenOptions extends Connection {
   once?: boolean;
   untilReplayDone?: boolean;
   exec?: string;
+  runner?: Runner;
+  newSession?: boolean;
+  sessionStore?: string;
+  env?: NodeJS.ProcessEnv;
+  stderr?: Pick<NodeJS.WritableStream, 'write'>;
   cwd?: string;
   signal?: AbortSignal;
   heartbeatMs?: number;
@@ -76,12 +84,14 @@ export async function registerSocketDelivery(connection: Connection) {
 function handleEvent(options: ListenOptions, event: LiveEvent, line: string) {
   return new Promise<void>((resolve, reject) => {
     const child = spawn(options.exec!, {
-      shell: true, cwd: options.cwd, signal: options.signal, stdio: ['pipe', 'ignore', 'ignore'],
-      env: { ...process.env, STEERCARDS_WORKSPACE_ID: String(options.workspaceId),
+      shell: true, cwd: options.cwd, signal: options.signal, stdio: ['pipe', 'pipe', 'pipe'],
+      env: { ...(options.env ?? process.env), STEERCARDS_EVENT_JSON: line.trimEnd(), STEERCARDS_WORKSPACE_ID: String(options.workspaceId),
         STEERCARDS_AGENT_PROFILE_ID: options.profileId, STEERCARDS_EVENT_SEQ: String(event.seq),
         STEERCARDS_EVENT_KIND: event.kind ?? '', STEERCARDS_CARD_ID: String(event.card?.id ?? ''),
         STEERCARDS_CARD_KEY: event.card?.identifier ?? '' },
     });
+    forwardOutput(child.stdout, options);
+    forwardOutput(child.stderr, options);
     const fail = () => reject(new Error('Live Link handler failed. Event was not acknowledged.'));
     child.on('error', fail);
     child.stdin.on('error', fail);
@@ -91,12 +101,14 @@ function handleEvent(options: ListenOptions, event: LiveEvent, line: string) {
 }
 
 async function emitEvent(options: ListenOptions, event: LiveEvent) {
-  const line = JSON.stringify(event).replaceAll(options.token, '[REDACTED]') + '\n';
+  const line = redact(JSON.stringify(event), options) + '\n';
   if (options.onEvent) await options.onEvent(event);
   else await new Promise<void>((resolve, reject) => {
     process.stdout.write(line, error => error ? reject(error) : resolve());
   });
-  if (options.exec && !options.signal?.aborted) await handleEvent(options, event, line);
+  if (options.signal?.aborted) return;
+  if (options.runner) await runAgent(options.runner, options, event);
+  else if (options.exec) await handleEvent(options, event, line);
 }
 
 type Frame = LiveEvent | { type: 'hello'; ackedSeq: number } | { type: 'error' }

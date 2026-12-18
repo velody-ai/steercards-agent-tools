@@ -216,3 +216,16 @@ test('CLI documents Live Link and rejects invalid arguments before connecting', 
     assert.equal(JSON.parse(result.stderr).ok, false);
   }
 });
+
+test('Live Link validates runner flags before pairing or registration', () => {
+  const help = cli(['--help']).stdout;
+  for (const flag of ['--save-env', '--runner <auto|claude|codex>', '--new-session', '--session-store']) assert.ok(help.includes(flag));
+  for (const command of [['connect', '012345', '--save-env'], ['listen']]) {
+    const invalid = cli([...command, '--runner', 'other', '--new-session', '--session-store', 'sessions.json']);
+    assert.equal(invalid.status, 1);
+    assert.match(invalid.stderr, /--runner.*auto.*claude.*codex/);
+    const conflict = cli([...command, '--runner', 'auto', '--exec', 'node handler.js']);
+    assert.equal(conflict.status, 1);
+    assert.match(conflict.stderr, /--runner.*--exec/);
+  }
+});

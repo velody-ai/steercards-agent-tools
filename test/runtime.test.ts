@@ -272,7 +272,8 @@ test('compact and full local MCP modes expose their contract and preserve upstre
         : { name: 'read_card', arguments: { id: 17 } } }, CallToolResultSchema);
       assert.deepEqual(called, success);
       const resources = await client.listResources();
-      assert.equal(resources.resources.length, 14);
+      assert.equal(resources.resources.length, 15);
+      assert.ok(resources.resources.some(resource => resource.uri === "steercards://guide/live-link"));
       assert.ok(resources.resources.some(resource => resource.uri === "steercards://guide/split-card"));
       assert.ok(resources.resources.some(resource => resource.uri === "steercards://guide/codex-usage"));
       assert.ok(resources.resources.some(resource => resource.uri === "steercards://guide/code-mode"));
@@ -312,7 +313,7 @@ test('real stdio transport keeps stdout as MCP frames and closes upstream on EOF
 
 test('guides reject path traversal and support each documented topic', async () => {
   await assert.rejects(getGuide('../../etc/passwd'), /Unknown guide topic/);
-  for (const topic of ['overview', 'discovery', 'exploration', 'cards', 'split-card', 'profiles', 'claims-runs', 'context', 'files', 'collaboration', 'card-work', 'codex-usage', 'setup', 'code-mode']) {
+  for (const topic of ['overview', 'discovery', 'exploration', 'cards', 'split-card', 'profiles', 'claims-runs', 'context', 'files', 'collaboration', 'card-work', 'codex-usage', 'setup', 'code-mode', 'live-link']) {
     assert.ok((await getGuide(topic)).length > 30);
   }
 });

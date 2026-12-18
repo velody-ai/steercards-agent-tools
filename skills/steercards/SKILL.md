@@ -5,6 +5,8 @@ description: Find, read and work on Steercards cards and manage workspaces throu
 
 # Steercards
 
+For pairing and handling card mentions in this chat or a background terminal, follow [Live Link](references/live-link.md).
+
 Run the CLI in the project shell. Setup returns `cliPath`. The examples use Codex. For Claude Code or Cursor, substitute `claude-code.mjs` or `cursor.mjs`. Node.js 22 or later is required.
 
 Grok Bot은 `.steercards/cli/grok-bot.mjs`, Others (기타)는 `.steercards/cli/generic.mjs`를 사용하세요. 아래 예시의 경로를 설치 결과의 `cliPath`로 바꾸세요. [설치 안내](references/setup.md)에서 스킬 위치와 연결 확인 방법을 볼 수 있습니다.
