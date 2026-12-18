@@ -1,14 +1,16 @@
 import assert from 'node:assert/strict';
-import { once } from 'node:events';
+import { EventEmitter, once } from 'node:events';
+import { PassThrough } from 'node:stream';
 import { createServer } from 'node:http';
-import { mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import { existsSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { exchangePairingCode, listenLiveLink } from '../src/live-link.js';
+import { exchangePairingCode, listenLiveLink, type LiveEvent, type ListenOptions } from '../src/live-link.js';
 import { liveCommand } from '../src/live-command.js';
+import { forwardOutput, resolveRunner, runAgent } from '../src/live-runner.js';
 
 const profileId = '550e8400-e29b-41d4-a716-446655440000';
 const token = 'sc_agent_' + 'A'.repeat(43);
@@ -193,4 +195,139 @@ test('repeated disconnects back off exponentially and cancellation interrupts th
     },
   });
   assert.deepEqual(delays, [5, 10, 15, 15]);
+});
+
+test('auto prefers available agent hints, then PATH order, and explains missing runners', async () => {
+  const detect = async (env: NodeJS.ProcessEnv, available = ['claude', 'codex']) =>
+    (await resolveRunner('auto', env, '.', async name => available.includes(name) ? name : undefined)).name;
+  for (const key of ['CODEX_THREAD_ID', 'CODEX_CI', 'CODEX_HOME', 'CODEX_SANDBOX']) {
+    assert.equal(await detect({ [key]: '1', CLAUDECODE: '1' }), 'codex');
+  }
+  for (const key of ['CLAUDECODE', 'CLAUDE_CODE_ENTRYPOINT', 'CLAUDE_CODE']) {
+    assert.equal(await detect({ [key]: '1' }), 'claude');
+  }
+  assert.equal(await detect({}), 'codex');
+  assert.equal(await detect({ CODEX_HOME: 'x' }, ['claude']), 'claude');
+  assert.equal(await detect({ CLAUDECODE: '1' }, ['codex']), 'codex');
+  await assert.rejects(detect({}, []), /codex.*claude.*--exec.*--once/);
+});
+
+test('exec forwards both streams with split secrets redacted and leaves stdout as JSONL', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'live-output-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await writeFile(join(cwd, 'output.cjs'), `
+    const { STEERCARDS_EVENT_JSON, STEERCARDS_CARD_KEY, TEST_TOKEN } = process.env;
+    console.log('out', JSON.parse(STEERCARDS_EVENT_JSON).seq, STEERCARDS_CARD_KEY, TEST_TOKEN);
+    process.stderr.write('err ' + TEST_TOKEN.slice(0, 13));
+    setTimeout(() => process.stderr.write(TEST_TOKEN.slice(13)), 10);
+  `);
+  const { baseUrl } = await fixture(t, ws => send(ws, event(11)));
+  let stdout = '', stderr = '';
+  t.mock.method(process.stdout, 'write', (text: string, cb: () => void) => { stdout += text; cb(); return true; });
+  await listenLiveLink({ baseUrl, cwd, ...pairing, once: true, exec: 'node output.cjs',
+    env: { ...process.env, TEST_TOKEN: token }, stderr: { write(text) { stderr += text; return true; } } });
+  assert.equal(stdout, JSON.stringify(event(11)) + '\n');
+  assert.match(stderr, /out 11 SC-15 \[REDACTED\]/);
+  assert.match(stderr, /err \[REDACTED\]/);
+  assert.ok(!stderr.includes(token));
+});
+
+test('PATH detection checks executable access and respects PATHEXT', async t => {
+  const cwd = await mkdtemp(join(tmpdir(), 'live path-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const env = { PATH: cwd, PATHEXT: '.EXE' };
+  if (process.platform !== 'win32') await writeFile(join(cwd, 'codex'), '', { mode: 0o600 });
+  const bin = join(cwd, process.platform === 'win32' ? 'claude.EXE' : 'claude');
+  await writeFile(bin, '', { mode: 0o700 });
+  assert.deepEqual(await resolveRunner('auto', env), { name: 'claude', bin });
+});
+
+for (const name of ['codex', 'claude'] as const) {
+  test(`${name} saves, resumes, falls back once and isolates sessions per card`, { timeout: 15000 }, async t => {
+    const cwd = await mkdtemp(join(tmpdir(), 'live runner-'));
+    t.after(() => rm(cwd, { recursive: true, force: true }));
+    const store = join(cwd, '.steercards', 'live-sessions.json');
+    const args: string[][] = [];
+    const runner = { name, bin: join(cwd, name) };
+    const launch: NonNullable<Parameters<typeof runAgent>[3]> = (bin, argv, config) => {
+      assert.equal(bin, runner.bin);
+      assert.equal(config.cwd, cwd);
+      assert.ok(!config.shell);
+      assert.deepEqual(config.stdio, ['ignore', 'pipe', 'pipe']);
+      const n = args.push(argv);
+      const child = Object.assign(new EventEmitter(), { stdout: new PassThrough(), stderr: new PassThrough(), kill: () => true });
+      const fail = n === 3 || config.env?.FAIL_ALL;
+      const id = n === 2 ? 'session1' : 'session' + n;
+      child.stderr.end('working ' + token + '\n');
+      if (!fail && name === 'codex') {
+        child.stdout.write(JSON.stringify({ type: 'thread.started', thread_id: id, token }) + '\n');
+        child.stdout.write(JSON.stringify({ type: 'item.completed', item: { type: 'agent_message', text: 'done ' + token } }) + '\n');
+      } else if (!fail) {
+        child.stdout.write(JSON.stringify({ session_id: id, result: 'done ' + token, token }, null, 2));
+      }
+      // The first Codex process cannot finish until its thread ID is on disk.
+      const timer = setInterval(() => {
+        if (name === 'codex' && n === 1 && !existsSync(store)) return;
+        clearInterval(timer);
+        child.stdout.end();
+        child.emit('close', fail ? 1 : 0);
+      }, 5);
+      t.after(() => clearInterval(timer));
+      return child;
+    };
+    let stderr = '';
+    const options = { ...pairing, cwd, baseUrl: 'https://steercards.com', stderr: { write(text: string) { stderr += text; return true; } } };
+    const mention = { ...event(11), type: 'event' as const, workspaceId: 42, data: { commentId: 99 }, token };
+    const sessions = async () => JSON.parse(await readFile(store, 'utf8'));
+    const run = (input: LiveEvent = mention, overrides: Partial<ListenOptions> = {}) =>
+      runAgent(runner, { ...options, ...overrides }, input, launch);
+    await run();
+    const first = (await sessions())['42:15'];
+    assert.deepEqual(first, { runner: name, cardKey: 'SC-15', sessionId: 'session1', updatedAt: first.updatedAt });
+    assert.ok(Date.parse(first.updatedAt));
+    if (process.platform !== 'win32') {
+      assert.equal((await stat(store)).mode & 0o777, 0o600);
+      assert.equal((await stat(join(cwd, '.steercards'))).mode & 0o777, 0o700);
+    }
+    await run({ ...mention, data: { commentId: 100 } });
+    await run();
+    assert.equal((await sessions())['42:15'].sessionId, 'session4');
+    await run(mention, { newSession: true });
+    assert.equal((await sessions())['42:15'].sessionId, 'session5');
+    await run({ ...mention, workspaceId: 43 });
+    await run({ ...mention, workspaceId: undefined });
+    assert.equal((await sessions())['43:15'].sessionId, 'session6');
+    assert.equal((await sessions())['SC-15'].sessionId, 'session7');
+    const fresh = name === 'codex' ? ['exec', '--json'] : ['-p', '--output-format', 'json'];
+    const resume = name === 'codex' ? ['exec', 'resume', '--json', 'session1'] : ['-p', '--resume', 'session1', '--output-format', 'json'];
+    assert.deepEqual(args.map(a => a.slice(0, -1)), [fresh, resume, resume, fresh, fresh, fresh, fresh]);
+    assert.match(args[0].at(-1), /SC-15.*42.*mention.*99.*Steercards CLI.*card comment/);
+    assert.match(args[1].at(-1), /Follow up.*100/);
+    assert.ok(stderr.includes('[' + name + '] done [REDACTED]'));
+    assert.match(stderr, /working \[REDACTED\]/);
+    assert.match(stderr, /Resume failed.*fresh/);
+    assert.ok(!stderr.includes(token));
+    assert.ok(!JSON.stringify(args).includes(token));
+    assert.ok(!(await readFile(store, 'utf8')).includes(token));
+    await assert.rejects(run(mention, { env: { FAIL_ALL: 'yes' } }), /runner failed/);
+    assert.equal(args.length, 9);
+    const custom = join(cwd, 'custom.json');
+    await writeFile(custom, JSON.stringify({ '42:15': { ...first, runner: name === 'codex' ? 'claude' : 'codex' } }));
+    await run(mention, { sessionStore: 'custom.json' });
+    assert.deepEqual(args.at(-1)!.slice(0, -1), fresh);
+    assert.equal(JSON.parse(await readFile(custom, 'utf8'))['42:15'].sessionId, 'session10');
+  });
+}
+
+test('forwarding preserves partial progress and redacts credentials split between chunks', async () => {
+  const stream = new PassThrough();
+  let output = '';
+  forwardOutput(stream, { ...pairing, baseUrl: 'https://steercards.com', env: { STEERCARDS_AGENT_KEY: 'another-key' },
+    stderr: { write(text) { output += text; return true; } } });
+  stream.write('running ' + token.slice(0, 11));
+  assert.equal(output, 'running ');
+  stream.write(token.slice(11) + ' another-');
+  stream.end('key done');
+  await once(stream, 'end');
+  assert.equal(output, 'running [REDACTED] [REDACTED] done');
 });

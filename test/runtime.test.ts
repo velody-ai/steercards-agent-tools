@@ -312,7 +312,7 @@ test('real stdio transport keeps stdout as MCP frames and closes upstream on EOF
 
 test('guides reject path traversal and support each documented topic', async () => {
   await assert.rejects(getGuide('../../etc/passwd'), /Unknown guide topic/);
-  for (const topic of ['overview', 'discovery', 'exploration', 'cards', 'split-card', 'profiles', 'claims-runs', 'context', 'files', 'collaboration', 'card-work', 'codex-usage', 'setup', 'code-mode']) {
+  for (const topic of ['overview', 'discovery', 'exploration', 'cards', 'split-card', 'profiles', 'claims-runs', 'context', 'files', 'collaboration', 'card-work', 'codex-usage', 'setup', 'code-mode', 'live-link']) {
     assert.ok((await getGuide(topic)).length > 30);
   }
 });

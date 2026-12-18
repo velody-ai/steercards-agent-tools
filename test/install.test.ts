@@ -91,3 +91,16 @@ test('removed and unknown skills cannot be installed or exported', async t => {
     await assert.rejects(exportSkill(join(root, 'invalid.zip'), source, skill), /Unknown skill/);
   }
 });
+
+test('Live Link installs separately and exports a standalone skill', async t => {
+  const { root } = await fixture(t);
+  const skill = 'steercards-live-link';
+  for (const [client, dir] of [['codex', '.agents'], ['claude-code', '.claude'], ['cursor', '.cursor']]) {
+    const result = await installSkill({ client, skill, cwd: root });
+    assert.equal(result.path, join(root, dir, 'skills', skill));
+    assert.match(await readFile(join(result.path, 'SKILL.md'), 'utf8'), /--runner auto/);
+    assert.equal((await installSkill({ client, skill, cwd: root })).status, 'unchanged');
+  }
+  const archive = await exportSkill(join(root, 'live.zip'), undefined, skill);
+  assert.match(strFromU8(unzipSync(await readFile(archive))[skill + '/SKILL.md']), /listen --once/);
+});

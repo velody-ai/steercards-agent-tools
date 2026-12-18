@@ -336,7 +336,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   const client = options.client.startsWith('codex') ? 'codex' : options.client;
   const cwd = await canonicalBase(options.cwd ?? process.cwd());
   const version = dependencies.version ?? packageInfo.version;
-  const sources = dependencies.sources ?? (dependencies.source ? { steercards: dependencies.source } : skillRoots);
+  const sources = dependencies.sources ?? { steercards: dependencies.source ?? skillRoots.steercards };
   if (!sources.steercards || Object.keys(sources).some(name => !skillNames.includes(name as SkillName))) throw new Error('Setup sources must include steercards and only supported skill names.');
   const managedNames = skillNames.filter(name => sources[name] !== undefined);
   const toml = client === 'codex';

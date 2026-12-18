@@ -24,7 +24,7 @@ Choose the local computer option in Steercards and run the command shown with yo
 npx -y -- @steercards/agent-tools connect 012345
 ```
 
-This starts listening immediately and keeps the new credentials in memory. Add `--device-name "My laptop"` to override the hostname. **Adding `--save` replaces the Agent Key and profile in the project .env** and protects the file in .gitignore. Leave it off to keep existing credentials unchanged.
+This starts listening immediately and keeps the new credentials in memory. Add `--device-name "My laptop"` to override the hostname. **Adding `--save-env` (alias `--save`) replaces the Agent Key and profile in the project .env** and protects the file in .gitignore. Leave it off to keep existing credentials unchanged.
 
 With `STEERCARDS_AGENT_KEY` and `STEERCARDS_AGENT_PROFILE_ID` in your environment or selected file, reconnect without a code. This registers socket delivery for the profile, replacing any existing webhook.
 
@@ -35,7 +35,9 @@ steercards listen --workspace 42 --exec "node handle-event.mjs"
 
 Use `--workspace ID` or `STEERCARDS_WORKSPACE_ID` if the key can access multiple workspaces. Otherwise the CLI discovers the single workspace. Both commands use `--base-url`, `--url`, `STEERCARDS_BASE_URL`, or the origin of `STEERCARDS_MCP_URL`, in that order, defaulting to `https://steercards.com`. For a custom server, configure the matching MCP URL before saving.
 
-Each event appears immediately as one compact JSON line on stdout. Connection status goes to stderr. With `--exec`, a trusted shell command runs once per event in the selected directory. It receives the same line on stdin and `STEERCARDS_EVENT_SEQ`, `STEERCARDS_EVENT_KIND`, `STEERCARDS_CARD_ID`, `STEERCARDS_CARD_KEY`, `STEERCARDS_WORKSPACE_ID` and `STEERCARDS_AGENT_PROFILE_ID` in the environment. Handler output is discarded. A failure stops the listener without acknowledging that event.
+Each event appears immediately as one compact JSON line on stdout. Connection status goes to stderr. With `--exec`, a trusted shell command runs once per event in the selected directory. It receives the same line on stdin and `STEERCARDS_EVENT_SEQ`, `STEERCARDS_EVENT_KIND`, `STEERCARDS_CARD_ID`, `STEERCARDS_CARD_KEY`, `STEERCARDS_WORKSPACE_ID` and `STEERCARDS_AGENT_PROFILE_ID` in the environment. It also receives `STEERCARDS_EVENT_JSON`. Both output streams go to stderr with the Live Link key redacted. A failure stops the listener without acknowledging that event.
+
+For [Live Link agent handling](skills/steercards/references/live-link.md), use `listen --once` in chat or `listen --runner auto` in a trusted terminal. Choose `--runner codex` or `--runner claude` to pin an agent. Sessions resume per card from `.steercards/live-sessions.json` unless you use `--new-session`. Override the path with `--session-store PATH`. Install the standalone skill with `steercards skill install --client codex --skill steercards-live-link` (or use `--client claude-code`).
 
 Use `--once` to stop after the first acknowledgement, or `--until-replay-done` to drain replay pages and exit even if empty. By default the server starts at its saved acknowledgement. Use `--after-seq N` to select a starting cursor. The listener reconnects from its last acknowledgement. Handlers should tolerate duplicate deliveries by tracking profile and sequence. Press Ctrl+C to disconnect.
 

@@ -55,6 +55,9 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
   const lock = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8'));
   const tarball = `file:${join(temp, packed[0].filename)}`;
   assert.ok(!packed[0].files.some(file => file.path.startsWith('skills/steercards-workflow/')));
+  for (const path of ['skills/steercards-live-link/SKILL.md', 'skills/steercards/references/live-link.md']) {
+    assert.ok(packed[0].files.some(file => file.path === path), path);
+  }
   const consumerManifest = { name: 'package-test-consumer', private: true, dependencies: { [manifest.name]: tarball } };
   // Reuse the checked-in dependency resolutions and npm-ci cache so this is a
   // fresh tarball install, without a registry lookup or source-tree symlink.
@@ -233,10 +236,17 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
     assert.ok(!`${blocked.stdout}${blocked.stderr}`.includes('Unique user content'));
   });
 
-  await t.test('packed CLI exports only the Steercards skill', async () => {
+  await t.test('packed CLI defaults to Steercards and supports standalone Live Link', async () => {
     const archive = join(temp, 'steercards.zip');
     json(await run(bin, ['skill', 'export', '--output', archive], { cwd: consumer }));
     assert.ok(Object.keys(unzipSync(await readFile(archive))).every(path => path.startsWith('steercards/')));
+    const live = join(temp, 'live.zip');
+    json(await run(bin, ['skill', 'export', '--skill', 'steercards-live-link', '--output', live], { cwd: consumer }));
+    assert.match(strFromU8(unzipSync(await readFile(live))['steercards-live-link/SKILL.md']), /--runner auto/);
+    for (const [client, dir] of [['codex', '.agents'], ['claude-code', '.claude']]) {
+      json(await run(bin, ['skill', 'install', '--client', client, '--skill', 'steercards-live-link'], { cwd: consumer }));
+      assert.match(await readFile(join(consumer, dir, 'skills', 'steercards-live-link', 'SKILL.md'), 'utf8'), /listen --once/);
+    }
     const rejected = await run(bin, ['skill', 'export', '--skill', 'steercards-workflow', '--output', archive], { cwd: consumer });
     assert.equal(rejected.status, 1);
   });
