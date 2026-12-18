@@ -14,7 +14,7 @@ export interface LiveEvent {
   kind?: string;
   workspaceId?: number;
   data?: { commentId?: number | string };
-  card?: { id?: number; identifier?: string };
+  card?: { id?: number; identifier?: string; title?: string };
   [key: string]: unknown;
 }
 export interface ListenOptions extends Connection {
@@ -128,7 +128,8 @@ function handleEvent(options: ListenOptions, event: LiveEvent, line: string) {
 }
 
 async function emitEvent(options: ListenOptions, event: LiveEvent) {
-  const line = redact(JSON.stringify(event), options) + '\n';
+  const output = options.runner?.name === 'codex' && event.card ? { ...event, card: { ...event.card, title: undefined } } : event;
+  const line = redact(JSON.stringify(output), options) + '\n';
   if (options.onEvent) await options.onEvent(event);
   else await new Promise<void>((resolve, reject) => {
     process.stdout.write(line, error => error ? reject(error) : resolve());

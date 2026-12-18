@@ -43,6 +43,12 @@ Each event appears immediately as one compact JSON line on stdout. Connection st
 
 For [Live Link agent handling](skills/steercards/references/live-link.md), use `listen --once` in chat or `listen --runner auto` in a trusted terminal. Choose `--runner codex` or `--runner claude` to pin an agent. Sessions resume per card from `.steercards/live-sessions.json` unless you use `--new-session`. Override the path with `--session-store PATH`. Install the standalone skill with `steercards skill install --client codex --skill steercards-live-link` (or use `--client claude-code`).
 
+Run the Codex listener from the project root. On macOS and Windows, Live Link checks for a desktop installation, including ChatGPT with bundled Codex components. For new cards it uses `codex app-server --stdio` only after a successful handshake, matching `CODEX_HOME` (default `~/.codex`) and config check. It names the persistent thread using the card key and event title, trying read-only `get_card` when needed and using the key alone if unavailable. It never opens the app or changes the selected conversation. Linux and failed preflight checks use `codex exec --json`.
+
+Keep `live-sessions.transport.json` beside the session map and out of commits. The filename follows `--session-store`. Existing sessions keep their transport across installation changes. Only exec and Claude retry a failed resume in a fresh session. App-server failures leave the event unacknowledged. Inspect the thread and card before resolving an uncertain dispatch. Live Link blocks automatic replay of that sequence and skips completed turns on redelivery.
+
+With Codex CLI 0.177.4, isolated local probes found matching exec and app-server defaults (read-only and on-request before trust, workspace-write and on-request after trust) and matching explicit read-only and never settings. Live Link leaves sandbox and approval settings to Codex, inherits the project directory for configured writable sandboxes to avoid granting trust, and declines interactive approvals.
+
 Use `--once` to stop after the first acknowledgement, or `--until-replay-done` to drain replay pages and exit even if empty. By default the server starts at its saved acknowledgement. Use `--after-seq N` to select a starting cursor. The listener reconnects from its last acknowledgement. Handlers should tolerate duplicate deliveries by tracking profile and sequence. Press Ctrl+C to disconnect.
 
 ## Default agent profile

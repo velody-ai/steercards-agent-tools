@@ -1,18 +1,28 @@
 import { spawn, type SpawnOptions } from 'node:child_process';
-import { randomUUID } from 'node:crypto';
 import { once, type EventEmitter } from 'node:events';
 import { constants } from 'node:fs';
-import { access, mkdir, readFile, rename, rm, stat, writeFile } from 'node:fs/promises';
+import { access, stat } from 'node:fs/promises';
 import { dirname, join, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import type { Readable } from 'node:stream';
 import type { ListenOptions, LiveEvent } from './live-link.js';
+import { desktopInstalled } from './codex-desktop.js';
+import { runAppServer } from './codex-app-server.js';
+import { lockStore, transportStore } from './live-transport.js';
+import { readSessions, saveSession, validId, forwardOutput, redact } from './live-sessions.js';
+import { Runtime } from './runtime.js';
+
+export { forwardOutput, redact };
 
 type Agent = 'codex' | 'claude';
-export interface Runner { name: Agent; bin: string; script?: string }
+export interface Runner {
+  name: Agent;
+  bin: string;
+  script?: string;
+  desktopInstalled?: (env: NodeJS.ProcessEnv) => Promise<boolean>;
+}
 type Launch = (bin: string, args: string[], options: SpawnOptions & { stdio: ['ignore', 'pipe', 'pipe'] }) =>
   EventEmitter & { stdout: Readable; stderr: Readable; kill(): boolean };
-interface Session { runner: Agent; sessionId: string; cardKey?: string; updatedAt: string }
 
 async function findExecutable(name: Agent, env: NodeJS.ProcessEnv, cwd: string) {
   const windows = process.platform === 'win32';
@@ -54,68 +64,6 @@ export async function resolveRunner(value: string, env = process.env, cwd = proc
   throw new Error(`Could not find ${value === 'auto' ? 'codex or claude' : value} on PATH. Use --exec or --once.`);
 }
 
-function secrets(options: ListenOptions) {
-  return [options.token, (options.env ?? process.env).STEERCARDS_AGENT_KEY].filter((value): value is string => !!value);
-}
-
-export function redact(text: string, options: ListenOptions) {
-  for (const secret of secrets(options)) text = text.replaceAll(secret, '[REDACTED]');
-  return text.replace(/sc_agent_[A-Za-z0-9_-]{43}/g, '[REDACTED]');
-}
-
-// Forward progress immediately, retaining only a possible split credential.
-export function forwardOutput(stream: Readable, options: ListenOptions) {
-  const output = options.stderr ?? process.stderr;
-  const prefixes = [...secrets(options), 'sc_agent_'];
-  let pending = '';
-  stream.setEncoding('utf8').on('data', chunk => {
-    const text = redact(pending + chunk, options);
-    let length = text.match(/sc_agent_[A-Za-z0-9_-]{0,42}$/)?.[0].length ?? 0;
-    for (const secret of prefixes) {
-      for (let i = Math.min(secret.length - 1, text.length); i > length; i--) {
-        if (text.endsWith(secret.slice(0, i))) { length = i; break; }
-      }
-    }
-    pending = text.slice(text.length - length);
-    if (length < text.length) output.write(text.slice(0, text.length - length));
-  });
-  stream.on('end', () => { if (pending) output.write(pending); });
-}
-
-function validId(value: unknown): value is string {
-  return typeof value === 'string' && /^[a-zA-Z0-9_][a-zA-Z0-9._:-]*$/.test(value);
-}
-
-async function readSessions(path: string): Promise<Record<string, Session>> {
-  let raw: string;
-  try { raw = await readFile(path, 'utf8'); }
-  catch (error) {
-    if ((error as NodeJS.ErrnoException).code === 'ENOENT') return {};
-    throw error;
-  }
-  try {
-    const map = JSON.parse(raw);
-    if (map && typeof map === 'object' && !Array.isArray(map) && Object.values<Session>(map).every(entry =>
-      (entry.runner === 'claude' || entry.runner === 'codex') && validId(entry.sessionId) &&
-      (entry.cardKey === undefined || typeof entry.cardKey === 'string') && typeof entry.updatedAt === 'string' &&
-      Object.keys(entry).every(field => ['runner', 'sessionId', 'cardKey', 'updatedAt'].includes(field)))) return map;
-  } catch { /* Do not echo file contents. */ }
-  throw new Error('Invalid Live Link session store. Check --session-store.');
-}
-
-async function saveSession(path: string, key: string, entry: Session, options: ListenOptions) {
-  const dir = dirname(path);
-  await mkdir(dir, { recursive: true, mode: 0o700 });
-  const map = await readSessions(path);
-  const json = JSON.stringify({ ...map, [key]: entry }, null, 2) + '\n';
-  if (redact(json, options) !== json) throw new Error('Refusing to store a credential in Live Link sessions.');
-  const temp = join(dir, '.live-' + randomUUID());
-  try {
-    await writeFile(temp, json, { mode: 0o600, flag: 'wx' });
-    await rename(temp, path);
-  } finally { await rm(temp, { force: true }); }
-}
-
 function promptFor(event: LiveEvent, workspaceId: number, followUp: boolean) {
   const metadata = JSON.stringify({ card: event.card?.identifier ?? event.card?.id,
     workspaceId: event.workspaceId ?? workspaceId, kind: event.kind, commentId: event.data?.commentId });
@@ -124,10 +72,40 @@ function promptFor(event: LiveEvent, workspaceId: number, followUp: boolean) {
     '. Use the Steercards CLI to inspect the card and comments, perform the requested work within existing permissions, and reply with a card comment. Check for a prior reply before repeating work. Never expose credentials.';
 }
 
+async function lookupTitle(cardId: number, options: ListenOptions) {
+  const timeout = AbortSignal.timeout(3000);
+  const signal = options.signal ? AbortSignal.any([timeout, options.signal]) : timeout;
+  const runtime = new Runtime({ url: options.baseUrl + '/api/mcp', agentKey: options.token,
+    agentProfileId: options.profileId, keySource: 'environment', cwd: options.cwd ?? process.cwd(), envFile: '' }, { signal });
+  try {
+    const result = await runtime.callTool('get_card', { cardId });
+    if (result.isError) return;
+    const text = result.content.find(item => item.type === 'text');
+    const data = result.structuredContent ?? (text && JSON.parse(text.text));
+    return data?.card?.title ?? data?.title;
+  } finally { await runtime.close(); }
+}
+
+async function threadName(event: LiveEvent, options: ListenOptions) {
+  const card = event.card!;
+  const key = typeof card.identifier === 'string' && card.identifier || String(card.id);
+  const title = typeof card.title === 'string' && card.title.trim() ? card.title :
+    card.id ? await lookupTitle(card.id, options).catch(() => undefined) : undefined;
+  const clean = (value: string) => redact(redact(value, options).replace(/[\p{Cc}\p{Cf}\s]+/gu, ' ').trim(), options);
+  const suffix = typeof title === 'string' ? Array.from(clean(title)).slice(0, 160).join('') : '';
+  return { title, name: clean(key) + (suffix ? ' · ' + suffix : '') };
+}
+
 export async function runAgent(runner: Runner, options: ListenOptions, event: LiveEvent, launch: Launch = spawn) {
+  const path = resolve(options.cwd ?? process.cwd(), options.sessionStore ?? '.steercards/live-sessions.json');
+  const unlock = runner.name === 'codex' ? await lockStore(path) : undefined;
+  try { await runSession(runner, options, event, launch, path); }
+  finally { await unlock?.(); }
+}
+
+async function runSession(runner: Runner, options: ListenOptions, event: LiveEvent, launch: Launch, path: string) {
   const { name, bin } = runner;
   const { cwd = process.cwd(), signal, stderr = process.stderr } = options;
-  const path = resolve(cwd, options.sessionStore ?? '.steercards/live-sessions.json');
   const cardKey = typeof event.card?.identifier === 'string' ? event.card.identifier : undefined;
   const id = event.card?.id;
   const key = event.workspaceId != null && id != null ? `${event.workspaceId}:${id}` : cardKey || String(id ?? '');
@@ -142,9 +120,47 @@ export async function runAgent(runner: Runner, options: ListenOptions, event: Li
     await saveSession(path, key, { runner: name, sessionId: value, cardKey, updatedAt: new Date().toISOString() }, options);
   }
 
+  let title: unknown = event.card?.title;
   function progress(text: unknown) {
     if (typeof text !== 'string') return;
-    for (const line of redact(text, options).split(/\r?\n/)) stderr.write(`[${name}] ${line}\n`);
+    let message = redact(text, options);
+    if (name === 'codex' && typeof title === 'string' && title.trim()) {
+      message = message.replaceAll(redact(title, options), '[card title]');
+    }
+    for (const line of message.split(/\r?\n/)) stderr.write(`[${name}] ${line}\n`);
+  }
+
+  if (name === 'codex' && key) {
+    const store = await transportStore(path, key, options, event);
+    if (store.delivery === 'completed') return;
+    if (store.delivery) throw new Error('Codex may already have handled this event. Check the card before retrying.');
+    const marker = await store.recover(sessionId);
+    let useServer = !!marker;
+    if (!sessionId) {
+      try { useServer = await (runner.desktopInstalled ?? desktopInstalled)(env); }
+      catch { /* Detection is optional for fresh sessions. */ }
+    }
+    if (useServer) {
+      const result = await runAppServer({
+        runner, cwd: resolve(cwd), env, signal, sessionId, progress,
+        prompt: redact(promptFor(event, options.workspaceId, !!sessionId), options),
+        beforeThread: store.dispatch, unsupportedThread: store.unsupportedThread,
+        async beforeTurn(id) {
+          if (!validId(id)) throw new Error('Invalid Codex thread ID.');
+          if (!sessionId) await store.remember(id, () => remember(id));
+          else await store.dispatch();
+          if (!marker || marker.needsName) {
+            const label = await threadName(event, options);
+            title = label.title;
+            return label.name;
+          }
+        },
+      });
+      if (result) {
+        await store.complete();
+        return;
+      }
+    }
   }
 
   async function attempt(resume?: string) {

@@ -2,6 +2,13 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.17.0 Live Link Codex 데스크톱 카드별 세션 (SC-1631)
+
+- macOS·Windows에서 Codex 데스크톱(Codex 구성요소가 포함된 ChatGPT 앱 포함)이 설치된 경우에만, 새 카드의 첫 멘션을 `codex app-server --stdio`로 실행해 프로젝트 목록에서 찾을 수 있는 영구 대화를 만들고 카드 키와 제목으로 이름을 붙입니다. 앱을 실행하거나 딥링크를 열지 않습니다.
+- 데스크톱 미설치, Linux·헤드리스, 감지 실패, app-server 호환성 확인 실패에서는 기존 `codex exec` 경로를 유지합니다.
+- 생성 경로는 `.steercards/live-sessions.json` 옆의 `live-sessions.transport.json`에 기록해 기존 세션 파일 형식을 유지합니다. 재멘션은 기록된 경로대로 `thread/resume` 또는 `exec resume`으로 이어갑니다.
+- 작업 시작 여부가 불분명한 app-server 오류에서는 자동 재실행하지 않고 이벤트를 확인 처리하지 않습니다.
+
 ## 0.13.0 카드 분할 스킬 (SC-1577)
 
 - 카드의 완료 조건과 미해결 질문을 점검하고, 독립적으로 검증할 수 있는 결과를 기준으로 분할 여부를 판단합니다.
