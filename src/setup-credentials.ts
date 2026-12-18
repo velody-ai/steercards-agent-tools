@@ -32,7 +32,7 @@ export interface ProjectCredentials {
   actions: string[];
   verify(): Promise<void>;
   protect(): Promise<void>;
-  save(token: string): Promise<void>;
+  save(token: string, profileId?: string): Promise<void>;
   saveProfile(id: string | null): Promise<void>;
   readKey(): Promise<string>;
   readMcpUrl(): Promise<string | undefined>;
@@ -256,13 +256,20 @@ export async function prepareProjectCredentials(options: CredentialOptions = {})
     };
     return {
       cwd, envFile, needsExchange, actions, verify, close, protect,
-      async save(token) {
+      async save(token, profileId) {
         if (options.dryRun) throw new Error('A dry run cannot save credentials.');
         if (!needsExchange) throw new Error('The existing project Agent Key must be preserved.');
         if (!keyPattern.test(token)) throw new Error('The exchanged Agent Key has an invalid format.');
         await verify();
         if (!same(ignoreBefore, ignoreAfter)) throw new Error('Protect the project environment file before saving credentials.');
-        const bytes = Buffer.from(withAssignment(envBefore?.toString('utf8') ?? '', keyName, token));
+        let updated = withAssignment(envBefore?.toString('utf8') ?? '', keyName, token);
+        if (profileId !== undefined) {
+          if (!profileIdPattern.test(profileId)) throw new Error('Expected a lowercase profile UUID.');
+          updated = withAssignment(updated, profileName, profileId);
+          const parsed = parse(updated);
+          if (parsed[keyName] !== token || parsed[profileName] !== profileId) throw new Error('Review the project .env assignments.');
+        }
+        const bytes = Buffer.from(updated);
         await atomicWrite(envFile, bytes);
         envBefore = bytes;
       },

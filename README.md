@@ -16,6 +16,29 @@ For Claude Code and Cursor select `claude-code` or `cursor` and use the returned
 
 See the [artifact guide](skills/steercards/references/files.md) for private HTML bundles, public links and selection drafts.
 
+## Live Link
+
+Choose the local computer option in Steercards and run the command shown with your six-digit code. Keep leading zeros. Each code works once and expires in ten minutes.
+
+```sh
+npx -y -- @steercards/agent-tools connect 012345
+```
+
+This starts listening immediately and keeps the new credentials in memory. Add `--device-name "My laptop"` to override the hostname. **Adding `--save` replaces the Agent Key and profile in the project .env** and protects the file in .gitignore. Leave it off to keep existing credentials unchanged.
+
+With `STEERCARDS_AGENT_KEY` and `STEERCARDS_AGENT_PROFILE_ID` in your environment or selected file, reconnect without a code. This registers socket delivery for the profile, replacing any existing webhook.
+
+```sh
+npx -y -- @steercards/agent-tools listen
+steercards listen --workspace 42 --exec "node handle-event.mjs"
+```
+
+Use `--workspace ID` or `STEERCARDS_WORKSPACE_ID` if the key can access multiple workspaces. Otherwise the CLI discovers the single workspace. Both commands use `--base-url`, `--url`, `STEERCARDS_BASE_URL`, or the origin of `STEERCARDS_MCP_URL`, in that order, defaulting to `https://steercards.com`. For a custom server, configure the matching MCP URL before saving.
+
+Each event appears immediately as one compact JSON line on stdout. Connection status goes to stderr. With `--exec`, a trusted shell command runs once per event in the selected directory. It receives the same line on stdin and `STEERCARDS_EVENT_SEQ`, `STEERCARDS_EVENT_KIND`, `STEERCARDS_CARD_ID`, `STEERCARDS_CARD_KEY`, `STEERCARDS_WORKSPACE_ID` and `STEERCARDS_AGENT_PROFILE_ID` in the environment. Handler output is discarded. A failure stops the listener without acknowledging that event.
+
+Use `--once` to stop after the first acknowledgement, or `--until-replay-done` to drain replay pages and exit even if empty. By default the server starts at its saved acknowledgement. Use `--after-seq N` to select a starting cursor. The listener reconnects from its last acknowledgement. Handlers should tolerate duplicate deliveries by tracking profile and sequence. Press Ctrl+C to disconnect.
+
 ## Default agent profile
 
 Use an active profile linked to the project's Agent Key. With the key in the project `.env`, choose a profile by lowercase UUID, handle or `@handle`.
