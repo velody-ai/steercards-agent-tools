@@ -1,4 +1,6 @@
 import assert from 'node:assert/strict';
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { EventEmitter, once } from 'node:events';
 import { PassThrough } from 'node:stream';
 import { createServer } from 'node:http';
@@ -8,7 +10,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { WebSocketServer, type WebSocket } from 'ws';
-import { exchangePairingCode, listenLiveLink, type LiveEvent, type ListenOptions } from '../src/live-link.js';
+import { connectLocal, exchangePairingCode, listenLiveLink, type LiveEvent, type ListenOptions } from '../src/live-link.js';
 import { liveCommand } from '../src/live-command.js';
 import { forwardOutput, resolveRunner, runAgent } from '../src/live-runner.js';
 
@@ -38,10 +40,13 @@ async function fixture(t: TestContext, start: (socket: WebSocket, index: number)
         : body.method === 'tools/list' ? { tools: [{ name: 'list_workspaces', inputSchema: { type: 'object' } }] }
         : { content: [], structuredContent: { ok: true, data: { workspaces: [{ id: 42 }] } } };
       res.end(JSON.stringify({ jsonrpc: '2.0', id: body.id, result }));
+    } else if (req.url === '/api/agent-delivery/connect-local') {
+      res.end(JSON.stringify({ workspaceId: 42, profileId, handle: body.handle, displayName: 'Bot',
+        socketUrl: 'wss://example.invalid', endpoint: 'socket' }));
     } else if (req.method === 'PUT') {
       res.end('{}');
     } else {
-      res.statusCode = body.code === '012345' ? 200 : body.code === '111111' ? 410 : 400;
+      res.statusCode = ['012345', '123456'].includes(body.code) ? 200 : body.code === '111111' ? 410 : 400;
       res.end(JSON.stringify(res.statusCode === 200 ? pairing : { message: token }));
     }
   });
@@ -71,6 +76,77 @@ async function fixture(t: TestContext, start: (socket: WebSocket, index: number)
   assert.ok(address && typeof address === 'object');
   return { baseUrl: 'http://127.0.0.1:' + address.port, requests, upgrades };
 }
+
+test('CLI routes handles to local delivery and reserves six-digit positional codes for pairing', { timeout: 20000 }, async t => {
+  const { baseUrl, requests, upgrades } = await fixture(t, socket => send(socket, event(11)));
+  const cwd = await mkdtemp(join(tmpdir(), 'live-local-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  const file = join(cwd, '.env');
+  const original = `STEERCARDS_BASE_URL=${baseUrl}\r\nSTEERCARDS_AGENT_KEY="${token}" # keep\r\n`;
+  const oldId = '550e8400-e29b-41d4-a716-446655440001';
+  await writeFile(file, original + `STEERCARDS_AGENT_PROFILE_ID=${oldId}\r\n`);
+  const env = Object.fromEntries(Object.entries(process.env).filter(([key]) => !key.startsWith('STEERCARDS_')));
+  const run = (...args: string[]) => promisify(execFile)(process.execPath,
+    ['--import', 'tsx', 'src/cli.ts', ...args, '--cwd', cwd, '--once'], { env, timeout: 5000 });
+  for (const args of [['connect', 'codex'], ['connect', ' @codex ', '--save-env'],
+    ['connect', '--handle', '@codex'], ['listen', '--handle', 'codex', '--workspace', '42', '--device-name', 'Laptop', '--after-seq', '8']]) {
+    const { stdout, stderr } = await run(...args);
+    assert.deepEqual(JSON.parse(stdout), event(11));
+    assert.ok(!stderr.includes(token));
+    assert.deepEqual(JSON.parse(stderr.split('\n')[0]), { status: 'connected_local', workspaceId: 42, profileId, handle: 'codex' });
+    assert.equal(requests.length, 1);
+    const request = requests.pop();
+    assert.equal(request.method, 'POST');
+    assert.equal(request.path, '/api/agent-delivery/connect-local');
+    assert.equal(request.headers.authorization, 'Bearer ' + token);
+    assert.equal(request.headers['x-agent-profile-id'], undefined);
+    assert.equal(request.headers['content-type'], 'application/json');
+    assert.equal(request.headers.accept, 'application/json');
+    assert.deepEqual(request.body, args[0] === 'listen' ? { handle: 'codex', workspaceId: 42, deviceName: 'Laptop' } : { handle: 'codex' });
+    assert.equal(await readFile(file, 'utf8'), original + `STEERCARDS_AGENT_PROFILE_ID=${upgrades.length === 1 ? oldId : profileId}\r\n`);
+  }
+  assert.equal(upgrades.length, 4);
+  assert.equal(upgrades.at(-1)?.searchParams.get('afterSeq'), '8');
+  await run('connect', '123456');
+  assert.deepEqual(requests.map(r => r.path), ['/api/agent-delivery/pairing/exchange']);
+  assert.equal(upgrades.length, 5);
+});
+
+test('connect-local accepts only the resolved identity and keeps the configured origin and key', async t => {
+  const baseUrl = 'https://local.example';
+  const input = { baseUrl, token, handle: 'codex', workspaceId: 42 };
+  const response = { workspaceId: 42, profileId, handle: 'codex', token: 'unexpected', socketUrl: 'wss://example.invalid' };
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json(response));
+  assert.deepEqual(await connectLocal(input), { ...input, profileId });
+  const [url, init] = fetch.mock.calls[0].arguments;
+  assert.equal(String(url), baseUrl + '/api/agent-delivery/connect-local');
+  assert.equal(init?.method, 'POST');
+  assert.deepEqual(JSON.parse(String(init?.body)), { handle: 'codex', workspaceId: 42 });
+  assert.equal(new Headers(init?.headers).get('authorization'), 'Bearer ' + token);
+  response.workspaceId = 43;
+  await assert.rejects(connectLocal(input), /Invalid Live Link/);
+  response.workspaceId = 42;
+  response.handle = token;
+  await assert.rejects(connectLocal(input), /Invalid Live Link/);
+});
+
+test('local delivery explains missing keys and rejected requests without leaking response bodies', async t => {
+  const baseUrl = 'https://local.example';
+  let status = 400;
+  const fetch = t.mock.method(globalThis, 'fetch', async () => Response.json({ message: token }, { status }));
+  const cwd = await mkdtemp(join(tmpdir(), 'live-errors-'));
+  t.after(() => rm(cwd, { recursive: true, force: true }));
+  await assert.rejects(liveCommand({ cwd, handle: 'codex', baseUrl, env: {}, save: true }),
+    /No existing STEERCARDS_AGENT_KEY.*\.env.*steercards setup.*connect <6-digit-code> --save-env/);
+  assert.equal(existsSync(join(cwd, '.env')), false);
+  assert.equal(fetch.mock.callCount(), 0);
+  for (const [code, pattern] of [[400, /--workspace <id>/], [401, /Agent Key/],
+    [403, /profile binding/], [404, /profile not found/], [500, /HTTP 500/]] as const) {
+    status = code;
+    await assert.rejects(liveCommand({ cwd, handle: 'bot', env: { STEERCARDS_AGENT_KEY: token, STEERCARDS_MCP_URL: baseUrl + '/api/mcp' } }),
+      (error: Error) => pattern.test(error.message) && !error.message.includes(token));
+  }
+});
 
 test('pairing preserves leading zeros and hides rejected response bodies', async t => {
   const { baseUrl, requests } = await fixture(t);

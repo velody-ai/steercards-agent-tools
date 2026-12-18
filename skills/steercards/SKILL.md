@@ -5,7 +5,9 @@ description: Find, read and work on Steercards cards and manage workspaces throu
 
 # Steercards
 
-For pairing and handling card mentions in this chat or a background terminal, follow [Live Link](references/live-link.md).
+Use `/steercard-connect-bot <handle>` in Claude Code or `$steercard-connect-bot <handle>` in Codex. You can also ask “Steercards에 <handle> 봇 실시간 연결해줘.” or “Connect the <handle> bot to Steercards with Live Link.” Install the optional skill with `npx -y -- @steercards/agent-tools skill install --client codex --skill steercard-connect-bot` (use `--client claude-code` for Claude Code).
+
+For [Live Link](references/live-link.md), use `connect <handle> --once` with the existing `.env` `STEERCARDS_AGENT_KEY`. Never create or replace a key to connect a bot. Reserve six-digit pairing for a first-time machine without a key.
 
 Run the CLI in the project shell. Setup returns `cliPath`. The examples use Codex. For Claude Code or Cursor, substitute `claude-code.mjs` or `cursor.mjs`. Node.js 22 or later is required.
 

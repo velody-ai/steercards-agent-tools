@@ -276,6 +276,7 @@ export async function prepareProjectCredentials(options: CredentialOptions = {})
       async saveProfile(id) {
         if (id !== null && !profileIdPattern.test(id)) throw new Error('Expected a lowercase profile UUID.');
         const text = envBefore?.toString('utf8') ?? '';
+        if (id !== null && assignmentValue(text, profileName)?.value === id) return;
         const updated = withAssignment(text, profileName, id);
         if (parse(updated)[profileName] !== (id ?? undefined)) throw new Error('Review the profile assignment in .env.');
         if (id === null && updated === text) return;

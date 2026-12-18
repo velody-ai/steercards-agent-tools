@@ -104,3 +104,24 @@ test('Live Link installs separately and exports a standalone skill', async t => 
   const archive = await exportSkill(join(root, 'live.zip'), undefined, skill);
   assert.match(strFromU8(unzipSync(await readFile(archive))[skill + '/SKILL.md']), /listen --once/);
 });
+
+test('connect bot installs with bilingual triggers for project and global clients', async t => {
+  const { root } = await fixture(t);
+  const skill = 'steercard-connect-bot';
+  for (const [client, dir] of [['codex', '.agents'], ['claude-code', '.claude'], ['cursor', '.cursor']]) {
+    for (const global of [false, true]) {
+      const home = join(root, 'home');
+      const result = await installSkill({ client, skill, cwd: root, home, global });
+      assert.equal(result.path, join(global ? home : root, dir, 'skills', skill));
+      const content = await readFile(join(result.path, 'SKILL.md'), 'utf8');
+      assert.match(content, /^---\nname: steercard-connect-bot\ndescription: .+\n---/);
+      const description = content.split('\n')[2];
+      for (const trigger of ['/steercard-connect-bot', '$steercard-connect-bot', 'Steercards에 <handle> 봇 실시간 연결해줘',
+        'SteerCard에 <handle> 봇 실시간 연결해줘', '실시간 연결해줘', 'Connect the <handle> bot to Steercards with Live Link', 'connect bot']) {
+        assert.ok(description.includes(trigger), trigger);
+      }
+      assert.match(content, /connect <handle> --once/);
+      assert.match(content, /connect <handle> --runner auto/);
+    }
+  }
+});

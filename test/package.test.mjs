@@ -55,7 +55,7 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
   const lock = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8'));
   const tarball = `file:${join(temp, packed[0].filename)}`;
   assert.ok(!packed[0].files.some(file => file.path.startsWith('skills/steercards-workflow/')));
-  for (const path of ['skills/steercards-live-link/SKILL.md', 'skills/steercards/references/live-link.md']) {
+  for (const path of ['skills/steercard-connect-bot/SKILL.md', 'skills/steercards-live-link/SKILL.md', 'skills/steercards/references/live-link.md']) {
     assert.ok(packed[0].files.some(file => file.path === path), path);
   }
   const consumerManifest = { name: 'package-test-consumer', private: true, dependencies: { [manifest.name]: tarball } };
@@ -244,6 +244,9 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
     json(await run(bin, ['skill', 'export', '--skill', 'steercards-live-link', '--output', live], { cwd: consumer }));
     assert.match(strFromU8(unzipSync(await readFile(live))['steercards-live-link/SKILL.md']), /--runner auto/);
     for (const [client, dir] of [['codex', '.agents'], ['claude-code', '.claude']]) {
+      json(await run(bin, ['skill', 'install', '--client', client, '--skill', 'steercard-connect-bot'], { cwd: consumer }));
+      const bot = await readFile(join(consumer, dir, 'skills', 'steercard-connect-bot', 'SKILL.md'), 'utf8');
+      assert.match(bot, /^---\nname: steercard-connect-bot\ndescription: .*실시간 연결해줘.*connect bot/);
       json(await run(bin, ['skill', 'install', '--client', client, '--skill', 'steercards-live-link'], { cwd: consumer }));
       assert.match(await readFile(join(consumer, dir, 'skills', 'steercards-live-link', 'SKILL.md'), 'utf8'), /listen --once/);
     }

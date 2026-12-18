@@ -203,10 +203,10 @@ test('code setup keeps final JSON on stdout and safe progress on stderr for pend
 
 test('CLI documents Live Link and rejects invalid arguments before connecting', () => {
   const help = cli(['connect', '--help']);
-  assert.match(help.stdout, /steercards connect CODE/);
-  assert.match(help.stdout, /steercards listen/);
+  assert.match(help.stdout, /steercards connect <handle\|6-digit-code>/);
+  assert.match(help.stdout, /steercards listen \[--handle <handle>\]/);
   for (const args of [
-    ['connect'], ['connect', '12345x'], ['connect', '123456', '--workspace', '1'],
+    ['connect'], ['connect', '@'], ['connect', 'bot', '--handle', 'other'], ['listen', '--handle', '   '], ['connect', '123456', '--workspace', '1'],
     ['listen', 'extra'], ['listen', '--workspace', '0'], ['listen', '--save'],
     ['listen', '--after-seq', '-1'], ['doctor', '--once'],
   ]) {
