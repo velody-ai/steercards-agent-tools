@@ -18,13 +18,17 @@ See the [artifact guide](skills/steercards/references/files.md) for private HTML
 
 ## Live Link
 
-Choose the local computer option in Steercards and run the command shown with your six-digit code. Keep leading zeros. Each code works once and expires in ten minutes.
+Use `/steercard-connect-bot <handle>` in Claude Code or `$steercard-connect-bot <handle>` in Codex. You can also ask “Steercards에 <handle> 봇 실시간 연결해줘.” or “Connect the <handle> bot to Steercards with Live Link.” Install the optional skill with `npx -y -- @steercards/agent-tools skill install --client codex --skill steercard-connect-bot` (use `--client claude-code` for Claude Code).
+
+With an existing `.env` Agent Key, run `npx -y -- @steercards/agent-tools connect @codex --once` or `listen --handle codex --once`. Use `--runner auto` for continuous handling. With a handle, `--save-env` updates only the project profile and preserves the key. For six-digit handles, use `--handle` explicitly.
+
+**First-time machine without a key** — Choose the local computer option in Steercards and run the command shown with your six-digit code. Keep leading zeros. Each code works once and expires in ten minutes.
 
 ```sh
 npx -y -- @steercards/agent-tools connect 012345
 ```
 
-This starts listening immediately and keeps the new credentials in memory. Add `--device-name "My laptop"` to override the hostname. **Adding `--save-env` (alias `--save`) replaces the Agent Key and profile in the project .env** and protects the file in .gitignore. Leave it off to keep existing credentials unchanged.
+This starts listening immediately and keeps the new credentials in memory. Add `--device-name "My laptop"` to override the hostname. **When pairing by code, adding `--save-env` (alias `--save`) replaces the Agent Key and profile in the project .env** and protects the file in .gitignore. Leave it off to keep existing credentials unchanged.
 
 With `STEERCARDS_AGENT_KEY` and `STEERCARDS_AGENT_PROFILE_ID` in your environment or selected file, reconnect without a code. This registers socket delivery for the profile, replacing any existing webhook.
 

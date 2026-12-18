@@ -7,10 +7,11 @@ import { packageRoot, packageInfo } from './package.js';
 
 export { packageRoot, packageInfo } from './package.js';
 export const skillRoot = join(packageRoot, 'skills', 'steercards');
-export const skillNames = ['steercards', 'steercards-live-link'] as const;
+export const skillNames = ['steercards', 'steercards-live-link', 'steercard-connect-bot'] as const;
 export type SkillName = typeof skillNames[number];
 export const skillRoots: Record<SkillName, string> = {
   steercards: skillRoot,
+  'steercard-connect-bot': join(packageRoot, 'skills', 'steercard-connect-bot'),
   'steercards-live-link': join(packageRoot, 'skills', 'steercards-live-link'),
 };
 

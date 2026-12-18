@@ -21,13 +21,17 @@ const help = `Steercards agent tools ${packageInfo.version}
 steercards setup [--client CLIENT] [--local | --npx] [--dry-run]
   [--setup-code-stdin] [--confirm-existing-key] [--keep-agent-key | --replace-agent-key]
   [--agent-profile <uuid|handle|@handle> [--workspace ID]]
-steercards connect CODE [--device-name NAME] [--save-env | --save]
-steercards listen [--workspace ID]
+steercards connect <handle|6-digit-code> [--device-name NAME] [--save-env | --save]
+steercards connect --handle <handle> [--workspace ID]
+steercards listen [--handle <handle>] [--workspace ID]
+  Handles accept an optional @ and support --workspace ID, --device-name NAME and --save-env.
   Live Link options: [--base-url URL] [--exec COMMAND | --runner <auto|claude|codex>]
   [--new-session] [--session-store PATH] [--once] [--until-replay-done] [--after-seq N]
-  npx -y -- @steercards/agent-tools connect 012345
+  npx -y -- @steercards/agent-tools connect @codex --once
+  npx -y -- @steercards/agent-tools connect 012345 --save-env
   npx -y -- @steercards/agent-tools listen --workspace 42
-  Events go to stdout as JSONL. --save-env (alias --save) replaces the project .env key and profile.
+  Events go to stdout as JSONL. Handles reuse STEERCARDS_AGENT_KEY from .env or the environment.
+  --save-env (alias --save) saves only the profile for handles. Pairing with --save-env replaces both key and profile.
   --runner resumes per card in .steercards/live-sessions.json. --new-session always starts fresh.
 steercards profile show
 steercards profile set <uuid|handle|@handle> [--workspace ID]
@@ -42,8 +46,8 @@ steercards code --board ID [--write] < program.js
 steercards explore --workspace ID COMMAND [--board ID] [--status VALUE ...]
   [--archived active|archived|all] [--include-relations] [--cursor TOKEN] [--max-chars N]
 steercards doctor [--connect]
-steercards skill install --client CLIENT [--global] [--skill steercards|steercards-live-link]
-steercards skill export --output PATH.zip [--skill steercards|steercards-live-link]
+steercards skill install --client CLIENT [--global] [--skill steercards|steercards-live-link|steercard-connect-bot]
+steercards skill export --output PATH.zip [--skill steercards|steercards-live-link|steercard-connect-bot]
 
 Connection options: --cwd PATH --env-file PATH --url URL
 Default .env: exactly --cwd/.env (otherwise current directory).
@@ -118,7 +122,7 @@ let secret = process.env.STEERCARDS_AGENT_KEY;
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Steercards agent tools require Node.js 22 or newer. Install a supported Node.js version, then rerun setup.');
   const { values, positionals } = parseArgs({ allowPositionals: true, strict: true, options: {
-    'base-url': { type: 'string' }, 'device-name': { type: 'string' }, save: { type: 'boolean' },
+    handle: { type: 'string' }, 'base-url': { type: 'string' }, 'device-name': { type: 'string' }, save: { type: 'boolean' },
     'save-env': { type: 'boolean' }, runner: { type: 'string' }, 'new-session': { type: 'boolean' }, 'session-store': { type: 'string' },
     once: { type: 'boolean' }, exec: { type: 'string' }, 'after-seq': { type: 'string' }, 'until-replay-done': { type: 'boolean' },
     'project-file': { type: 'boolean' }, cwd: { type: 'string' }, 'env-file': { type: 'string' }, url: { type: 'string' }, mode: { type: 'string' },
@@ -137,22 +141,27 @@ async function main() {
   if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
   const [command, name, ...extra] = positionals;
   const options = { preferProjectFile: values['project-file'], cwd: values.cwd, envFile: values['env-file'], url: values.url };
-  const liveFlags = ['base-url', 'once', 'exec', 'runner', 'new-session', 'session-store', 'after-seq', 'until-replay-done'];
-  const pairingFlags = ['device-name', 'save', 'save-env'];
+  const liveFlags = ['handle', 'base-url', 'once', 'exec', 'runner', 'new-session', 'session-store', 'after-seq', 'until-replay-done'];
+  const connectionFlags = ['device-name', 'save', 'save-env'];
   if (command === 'connect' || command === 'listen') {
-    const pairing = command === 'connect';
-    if (pairing && (!name || !/^\d{6}$/.test(name) || extra.length)) throw new Error('Usage: steercards connect CODE (six-digit pairing code)');
-    if (!pairing && name !== undefined) throw new Error('Usage: steercards listen [--workspace ID]');
-    const allowed = ['project-file', 'cwd', 'env-file', 'url', ...liveFlags, ...(pairing ? pairingFlags : ['workspace'])];
+    if (command === 'connect' && (extra.length || (name === undefined) === (values.handle === undefined))) {
+      throw new Error('Usage: steercards connect <handle|6-digit-code> or steercards connect --handle <handle>');
+    }
+    if (command === 'listen' && name !== undefined) throw new Error('Usage: steercards listen [--handle <handle>] [--workspace ID]');
+    const code = name && /^\d{6}$/.test(name) ? name : undefined;
+    const handle = code ? undefined : values.handle ?? name;
+    const allowed = ['project-file', 'cwd', 'env-file', 'url', ...liveFlags];
+    if (!code) allowed.push('workspace');
+    if (command === 'connect' || handle !== undefined) allowed.push(...connectionFlags);
     for (const key of Object.keys(values)) {
       if (!allowed.includes(key)) throw new Error('--' + key + ' is unsupported for ' + command + '.');
     }
-    return liveCommand({ ...options, code: name, workspace: values.workspace, baseUrl: values['base-url'],
+    return liveCommand({ ...options, code, handle, workspace: values.workspace, baseUrl: values['base-url'],
       deviceName: values['device-name'], save: values.save || values['save-env'], exec: values.exec, once: values.once,
       runner: values.runner, newSession: values['new-session'], sessionStore: values['session-store'],
       afterSeq: values['after-seq'], untilReplayDone: values['until-replay-done'] });
   }
-  if (Object.keys(values).some(key => liveFlags.includes(key) || pairingFlags.includes(key))) {
+  if (Object.keys(values).some(key => liveFlags.includes(key) || connectionFlags.includes(key))) {
     throw new Error('Live Link options require connect or listen.');
   }
   const setting = command === 'profile' && name === 'set';

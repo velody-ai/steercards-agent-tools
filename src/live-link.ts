@@ -44,11 +44,11 @@ function headers(connection: Connection) {
   return { Authorization: 'Bearer ' + connection.token, 'X-Agent-Profile-Id': connection.profileId };
 }
 
-async function request(url: URL, method: string, body: object, connection?: Connection) {
+async function request(url: URL, method: string, body: object, auth?: Record<string, string>) {
   try {
     return await fetch(url, {
       method, body: JSON.stringify(body), redirect: 'error', signal: AbortSignal.timeout(15000),
-      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...(connection && headers(connection)) },
+      headers: { 'Content-Type': 'application/json', Accept: 'application/json', ...auth },
     });
   } catch { throw new Error('Live Link request failed. Check the server address and connection.'); }
 }
@@ -74,9 +74,36 @@ export async function exchangePairingCode({ baseUrl, code, deviceName = hostname
   return { workspaceId: data.workspaceId, profileId: data.profileId, token: data.token, keyId: data.keyId };
 }
 
+export async function connectLocal({ baseUrl, token, handle, workspaceId, deviceName }: {
+  baseUrl: string; token: string; handle: string; workspaceId?: number; deviceName?: string;
+}) {
+  const url = new URL('/api/agent-delivery/connect-local', validateMcpUrl(baseUrl));
+  const response = await request(url, 'POST', {
+    handle, ...(workspaceId && { workspaceId }), ...(deviceName && { deviceName }),
+  }, { Authorization: 'Bearer ' + token });
+  if (!response.ok) {
+    await response.body?.cancel();
+    switch (response.status) {
+      case 400: throw new Error('Check the handle and pass --workspace <id> to select a workspace.');
+      case 401: throw new Error('Live Link rejected the existing Agent Key. Check STEERCARDS_AGENT_KEY.');
+      case 403: throw new Error('The Agent Key cannot access this profile. Check workspace access and profile binding.');
+      case 404: throw new Error('Agent profile not found. Check the handle and workspace.');
+      default: throw new Error(`Live Link connection failed (HTTP ${response.status}).`);
+    }
+  }
+  const data = await response.json().catch(() => null) as { workspaceId: number; profileId: string; handle: string } | null;
+  if (!data || !sequence(data.workspaceId) || !data.workspaceId || (workspaceId && data.workspaceId !== workspaceId)
+    || typeof data.profileId !== 'string' || !profileIdPattern.test(data.profileId)
+    || typeof data.handle !== 'string' || !data.handle.trim() || data.handle.includes(token)) {
+    throw new Error('Invalid Live Link connection response.');
+  }
+  // Keep the authenticated socket on the configured origin, regardless of returned URLs.
+  return { baseUrl, token, workspaceId: data.workspaceId, profileId: data.profileId, handle: data.handle };
+}
+
 export async function registerSocketDelivery(connection: Connection) {
   const url = new URL('/api/agent-profiles/' + encodeURIComponent(connection.profileId) + '/delivery', validateMcpUrl(connection.baseUrl));
-  const response = await request(url, 'PUT', { workspaceId: connection.workspaceId, kind: 'socket' }, connection);
+  const response = await request(url, 'PUT', { workspaceId: connection.workspaceId, kind: 'socket' }, headers(connection));
   await response.body?.cancel();
   if (!response.ok) throw new Error(`Socket registration failed (HTTP ${response.status}).`);
 }
