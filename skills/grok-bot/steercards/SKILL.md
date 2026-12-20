@@ -1,0 +1,30 @@
+---
+name: steercards
+description: Use Grok Bot to find and work on Steercards cards, coordinate claims, and report progress and Codex usage through the project CLI.
+---
+
+# Steercards for Grok Bot
+
+Always run from the project directory containing `.env` and `.steercards/cli/grok-bot.mjs`. Prefix every Steercards command with `env -u STEERCARDS_AGENT_KEY node -- .steercards/cli/grok-bot.mjs` so a shell key cannot shadow the project key. Never print, share or commit secrets. Never overwrite or remove existing `.env` authentication (`STEERCARDS_AGENT_KEY` and `STEERCARDS_AGENT_PROFILE_ID`).
+
+Use `profile show` and `doctor --connect` to verify the active profile. Discover scope with `call list_workspaces`, then use `search QUERY --workspace ID`, `card SC-42 --workspace ID` or `explore --workspace ID COMMAND`. For other operations use `tools QUERY`, `describe NAME`, then `call NAME --stdin` with a JSON object. For dependent calls use [Code Mode](references/code-mode.md) with `code --board ID` and add `--write` for changes. Check the result and reread state before retrying an uncertain write.
+
+## Keep card work visible
+
+For every execution attempt, including background work (skip read-only lookups):
+
+1. At start or resume, read the card and check ownership. When coordinating or competing with other agents, use `get_card_claim` and acquire a claim with `acquire_card_claim` before working. Call `set_agent_status` with `status:"working"`. Always verify the active `agentProfileId` from the project default or pass it explicitly. Include the current `claimFence` on claimed writes and renew the lease separately. See [claims and runs](references/claims-runs.md).
+2. Refresh `set_agent_status` with `status:"working"` **within every 5 minutes**, including while `codex exec --json` runs in the background. Schedule refreshes before waiting so the 10-minute stale timeout (no response, 응답 없음) never triggers.
+3. For a real wait use `status:"waiting_for_input"` with the actual `question` and optional `label`. For a blocker use `status:"error"`. Set `working` again on resume.
+4. Check off each checklist item promptly as it is completed. Reread the latest description and use `update_card` to change `- [ ]` to `- [x]` without disturbing other text. Post meaningful progress with `add_comment` as described in [card work](references/card-work.md#keep-people-informed-through-card-comments).
+5. Before finishing, stopping or handing off, finish all owned writes and **always call `clear_agent_status`**. Include `claimFence` if claimed and clear before releasing or handing off the claim. If ownership is lost, stop writing and never clear another agent's badge. Report failed status writes.
+
+## External Codex runs
+
+For each dedicated `codex exec --json` run, capture stdout privately. After it finishes, report token usage from the project using the installed script:
+
+```sh
+env -u STEERCARDS_AGENT_KEY node -- .claude/skills/steercards/scripts/codex-usage.mjs report CARD_KEY --exec-json FILE --all-turns --work "<name>" --client grok-bot --json
+```
+
+Use the card key, captured JSONL file and a short work description. See [Codex usage](references/codex-usage.md) for turn selection and retries, [cards](references/cards.md) for edits and [setup](references/setup.md) for connection checks.

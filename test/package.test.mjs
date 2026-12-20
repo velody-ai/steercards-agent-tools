@@ -55,7 +55,7 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
   const lock = JSON.parse(await readFile(join(root, 'package-lock.json'), 'utf8'));
   const tarball = `file:${join(temp, packed[0].filename)}`;
   assert.ok(!packed[0].files.some(file => file.path.startsWith('skills/steercards-workflow/')));
-  for (const path of ['skills/steercard-connect-bot/SKILL.md', 'skills/steercards-live-link/SKILL.md', 'skills/steercards/references/live-link.md']) {
+  for (const path of ['skills/grok-bot/steercards/SKILL.md', 'skills/steercard-connect-bot/SKILL.md', 'skills/steercards-live-link/SKILL.md', 'skills/steercards/references/live-link.md']) {
     assert.ok(packed[0].files.some(file => file.path === path), path);
   }
   const consumerManifest = { name: 'package-test-consumer', private: true, dependencies: { [manifest.name]: tarball } };
@@ -79,6 +79,27 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
   const doctor = ['doctor', '--cwd', project];
 
   assert.equal((await run(bin, ['--version'], { cwd: consumer })).stdout.trim(), manifest.version);
+
+  await t.test('packed Grok Bot setup previews and installs both copies without changing project auth', async () => {
+    const cwd = join(temp, 'Grok Bot project');
+    const workflows = join(temp, 'workflows');
+    const options = { cwd, env: { ...env, GROK_BOT_WORKFLOWS_DIR: workflows } };
+    const args = ['setup', '--client', 'grok-bot'];
+    await mkdir(cwd);
+    await writeFile(join(cwd, '.env'), defaultFile);
+    const preview = json(await run(bin, [...args, '--dry-run'], options));
+    assert.equal(preview.paths.grokBotSkill, join(workflows, 'steercards'));
+    await assert.rejects(readdir(workflows), { code: 'ENOENT' });
+    const { paths } = json(await run(bin, args, options));
+    assert.equal(paths.skill, join(cwd, '.claude', 'skills', 'steercards'));
+    assert.equal(paths.grokBotSkill, preview.paths.grokBotSkill);
+    assert.match(await readFile(join(paths.skill, 'SKILL.md'), 'utf8'), /env -u STEERCARDS_AGENT_KEY node -- \.steercards\/cli\/grok-bot\.mjs/);
+    for (const file of ['SKILL.md', 'references/codex-usage.md', 'scripts/codex-usage.mjs']) {
+      assert.deepEqual(await readFile(join(paths.grokBotSkill, file)), await readFile(join(paths.skill, file)));
+    }
+    assert.equal(json(await run(bin, args, options)).status, 'unchanged');
+    assert.equal(await readFile(join(cwd, '.env'), 'utf8'), defaultFile);
+  });
 
   await t.test('installed Codex launcher starts usage tracking and follows confirmed status changes',async()=>{
     const cwd=join(temp,'Codex tracking'), thread=crypto.randomUUID(), turn=crypto.randomUUID();
@@ -173,7 +194,7 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
         await mkdir(cwd);
         await writeFile(join(cwd,'alternate.env'),selectedFile+'STEERCARDS_AGENT_PROFILE_ID='+profile+'\n');
         const setup=json(await run(bin,['setup','--client',client,'--cwd',cwd,'--env-file','alternate.env',
-          '--url',`http://127.0.0.1:${server.address().port}/api/mcp`],{cwd}));
+          '--url',`http://127.0.0.1:${server.address().port}/api/mcp`],{cwd, env: {...env, GROK_BOT_WORKFLOWS_DIR: join(temp, 'workflows')}}));
         const script=join(setup.paths.skill,'scripts','codex-usage.mjs');
         const report=async(...args)=>json(await run(process.execPath,['--',script,'report','51','--thread',thread,'--json',...args],
           {cwd,env:{...env,CODEX_HOME:temp,CODEX_THREAD_ID:''}}));

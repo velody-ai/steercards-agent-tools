@@ -125,3 +125,26 @@ test('connect bot installs with bilingual triggers for project and global client
     }
   }
 });
+
+test('only Grok Bot receives the dedicated Steercards guide', async t => {
+  const { root } = await fixture(t);
+  const standard = await readFile('skills/steercards/SKILL.md', 'utf8');
+  for (const client of clients.filter(name => name !== 'claude-desktop')) {
+    const options = { client, cwd: join(root, client) };
+    const { path } = await installSkill(options);
+    const guide = await readFile(join(path, 'SKILL.md'), 'utf8');
+    if (client !== 'grok-bot') {
+      assert.equal(guide, standard);
+      continue;
+    }
+    assert.match(guide, /^---\nname: steercards\ndescription: .*Grok Bot.*\n---\n/);
+    for (const phrase of ['env -u STEERCARDS_AGENT_KEY node -- .steercards/cli/grok-bot.mjs',
+      'STEERCARDS_AGENT_PROFILE_ID', 'set_agent_status', 'status:"working"', 'agentProfileId',
+      'acquire_card_claim', 'claimFence', 'every 5 minutes', '10-minute', 'waiting_for_input',
+      'status:"error"', 'clear_agent_status', 'checklist', 'codex exec --json',
+      'env -u STEERCARDS_AGENT_KEY node -- .claude/skills/steercards/scripts/codex-usage.mjs report CARD_KEY --exec-json FILE --all-turns --work "<name>" --client grok-bot --json',
+      'references/codex-usage.md', 'references/claims-runs.md']) assert.ok(guide.includes(phrase), phrase);
+    assert.doesNotMatch(guide, /Claude Code|codex\.mjs|\.agents\/|\b(bind|flush)\b|connect-bot/i);
+    assert.equal((await installSkill(options)).status, 'unchanged');
+  }
+});

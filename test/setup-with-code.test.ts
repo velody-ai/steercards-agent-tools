@@ -444,7 +444,7 @@ for (const client of ['grok-bot', 'generic']) {
         : { content: [{ type: 'text', text: '{"ok":true}' }] };
       return Response.json({ jsonrpc: '2.0', id, result });
     });
-    const report = await setupWithCode({ client, cwd, home, code }, { fetch: async () => response() });
+    const report = await setupWithCode({ client, cwd, home, env: {}, code }, { fetch: async () => response() });
     assert.equal(report.ok, true, report.error);
     assert.equal(report.doctor.connected, true);
     assert.deepEqual(calls, ['initialize', 'tools/list', 'list_workspaces']);
@@ -456,3 +456,25 @@ for (const client of ['grok-bot', 'generic']) {
     for (const secret of [token, code]) assert.ok(!JSON.stringify(report).includes(secret));
   });
 }
+
+test('Grok Bot checks workflow conflicts before redeeming a setup code', async t => {
+  const cwd = await fixture(t);
+  const workflows = await fixture(t);
+  const skill = join(workflows, 'steercards');
+  const options = { client: 'grok-bot', cwd, code, grokBotWorkflowsDir: workflows };
+  let exchanges = 0;
+  const deps = { doctor, fetch: async () => { exchanges++; return response(); } };
+  await mkdir(skill);
+  await writeFile(join(skill, 'SKILL.md'), 'personal workflow');
+  const blocked = await setupWithCode(options, deps);
+  assert.equal(blocked.ok, false);
+  assert.equal(exchanges, 0);
+  assert.deepEqual(await readdir(cwd), []);
+  assert.equal(await readFile(join(skill, 'SKILL.md'), 'utf8'), 'personal workflow');
+  await rm(skill, { recursive: true });
+  const installed = await setupWithCode(options, deps);
+  assert.equal(installed.ok, true, installed.error);
+  assert.equal(exchanges, 1);
+  assert.equal(installed.setup?.paths.grokBotSkill, skill);
+  assert.deepEqual(await readFile(join(skill, 'SKILL.md')), await readFile(join(cwd, '.claude/skills/steercards/SKILL.md')));
+});
