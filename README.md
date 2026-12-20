@@ -85,7 +85,7 @@ Grok Bot은 프로젝트의 `.claude/skills/steercards`에 전용 스킬을 설�
 이미 키가 있다면 프로젝트에서 해당 명령 하나만 실행하고 위 표의 명령으로 연결을 확인하세요. 아래 명령은 `.env`를 변경하지 않습니다.
 
 ```sh
-npx -y -- @steercards/agent-tools@0.19.0 setup --client grok-bot --cwd .
+npx -y -- @steercards/agent-tools@0.19.1 setup --client grok-bot --cwd .
 npx -y -- @steercards/agent-tools@0.13.0 setup --client generic --cwd .
 ```
 

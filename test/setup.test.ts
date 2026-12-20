@@ -559,6 +559,37 @@ test('Grok Bot only auto-discovers an existing default root', async t => {
   await assert.rejects(lstat(root), { code: 'ENOENT' });
 });
 
+test('Grok Bot accepts a linked agent-data parent but refuses linked workflow destinations', { skip: process.platform === 'win32' }, async t => {
+  const { cwd, home, source } = await fixture(t);
+  const data = join(home, 'sand-data');
+  const workflows = join(data, 'workflows');
+  const skill = join(workflows, 'steercards');
+  await mkdir(workflows, { recursive: true });
+  await symlink(data, join(home, 'agent-data'));
+  const options = { client: 'grok-bot', cwd, home, local: true, env: {} };
+  const { paths } = await setup(options);
+  assert.equal(paths.grokBotSkill, skill);
+  assert.deepEqual(await readFile(join(skill, 'SKILL.md')), await readFile('skills/grok-bot/steercards/SKILL.md'));
+
+  for (const path of [join(workflows, '.steercards-setup.lock'), join(skill, '.steercards.json'), skill]) {
+    await rm(path, { recursive: true, force: true });
+    await symlink(source, path);
+    await assert.rejects(setup(options), /symbolic link/);
+    await rm(path);
+  }
+});
+
+test('Grok Bot creates missing explicit workflows below a linked ancestor', { skip: process.platform === 'win32' }, async t => {
+  const { cwd, home } = await fixture(t);
+  const data = join(home, 'sand-data');
+  await mkdir(data);
+  await symlink(data, join(home, 'agent-data'));
+  const env = { GROK_BOT_WORKFLOWS_DIR: join(home, 'agent-data', 'new', 'workflows') };
+  const { paths } = await setup({ client: 'grok-bot', cwd, home, local: true, env });
+  assert.equal(paths.grokBotSkill, join(data, 'new', 'workflows', 'steercards'));
+  assert.ok((await lstat(join(paths.grokBotSkill!, 'SKILL.md'))).isFile());
+});
+
 test('Grok Bot refuses redirected workflow roots and nested links', { skip: process.platform === 'win32' }, async t => {
   const { root, cwd, home } = await fixture(t);
   const workflows = join(root, 'workflows');
