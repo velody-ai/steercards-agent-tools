@@ -62,15 +62,27 @@ export function clientConfig(client: string, options: { cwd?: string; local?: bo
   return JSON.stringify({ mcpServers: { steercards: { ...(client === 'cursor' ? { type: 'stdio' } : {}), command, args } } }, null, 2) + '\n';
 }
 
-async function skillFiles(root: string, prefix = ''): Promise<Record<string, Uint8Array>> {
-  const result: Record<string, Uint8Array> = {};
-  for (const entry of await readdir(join(root, prefix), { withFileTypes: true })) {
+async function skillFiles(root: string, prefix = ''): Promise<Record<string, Buffer>> {
+  const result: Record<string, Buffer> = {};
+  for (const entry of (await readdir(join(root, prefix), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
     const path = prefix ? `${prefix}/${entry.name}` : entry.name;
     if (entry.isDirectory()) Object.assign(result, await skillFiles(root, path));
     else if (entry.isFile()) result[path] = await readFile(join(root, path));
     else throw new Error('Skill source must contain only regular files and directories.');
   }
   return result;
+}
+
+export async function bundledSkillFiles(client: string, skill: SkillName, source?: string) {
+  const root = source ?? skillRoots[skill];
+  await assertNoSymlink(root);
+  const files = await skillFiles(root);
+  if (!source && client === 'grok-bot' && skill === 'steercards') {
+    const guide = join(packageRoot, 'skills', 'grok-bot', skill, 'SKILL.md');
+    await assertNoSymlink(guide);
+    files['SKILL.md'] = await readFile(guide);
+  }
+  return files;
 }
 
 async function assertNoSymlink(path: string): Promise<void> {
@@ -90,7 +102,7 @@ export async function installSkill(options: { client: string; cwd?: string; glob
   const base = options.global ? (options.home ?? homedir()) : resolve(options.cwd ?? process.cwd());
   const target = join(base, dir, 'skills', skill);
   await assertNoSymlink(target);
-  const files = await skillFiles(options.source ?? skillRoots[skill]);
+  const files = await bundledSkillFiles(options.client, skill, options.source);
   try {
     const existing = await skillFiles(target);
     if (Object.keys(existing).length === Object.keys(files).length && Object.entries(files).every(([name, data]) => existing[name] && Buffer.from(data).equals(existing[name]))) return { path: target, status: 'unchanged' };

@@ -57,6 +57,8 @@ Handles require --workspace unless exactly one workspace is accessible.
 profile show and doctor are offline. doctor --connect checks profile read access.
 Clients: ${clients.join(', ')}.
 Grok Bot (grok-bot) and Others (기타, generic) use the project CLI without MCP configuration.
+Grok Bot syncs to an existing ~/agent-data/workflows or, on Linux, /home/box/agent-data/workflows.
+Set GROK_BOT_WORKFLOWS_DIR to override the directory or leave it empty to disable sync.
 setup installs the project CLI and skill. Use the cliPath returned by setup.
 Shell access and Node.js 22+ are required. CLI data commands print JSON.
 search uses workspace-wide title and body search. Results at the limit may be partial.

@@ -8,7 +8,8 @@ import { parse as parseToml } from 'smol-toml';
 import { pathToFileURL } from 'node:url';
 import { validateMcpUrl } from './config.js';
 import { zipSync } from 'fflate';
-import { clientConfig, clients, isShellClient, skillDirectory, packageInfo, packageRoot, skillNames, skillRoots, type SkillName } from './install.js';
+import { legacySkillHashes } from './legacy-skill.js';
+import { bundledSkillFiles, clientConfig, clients, isShellClient, skillDirectory, packageInfo, packageRoot, skillNames, skillRoots, type SkillName } from './install.js';
 
 export interface SetupOptions {
   client: string;
@@ -21,6 +22,7 @@ export interface SetupOptions {
   envFile?: string;
   dryRun?: boolean;
   home?: string;
+  grokBotWorkflowsDir?: string;
   platform?: NodeJS.Platform;
   env?: NodeJS.ProcessEnv;
 }
@@ -29,7 +31,7 @@ export interface SetupReport {
   client: string;
   version: string;
   status: 'installed' | 'updated' | 'unchanged' | 'dry-run';
-  paths: { config?: string; skill?: string; skillZip?: string; skills?: Partial<Record<SkillName, string>>; skillZips?: Partial<Record<SkillName, string>>; manifest: string };
+  paths: { grokBotSkill?: string; config?: string; skill?: string; skillZip?: string; skills?: Partial<Record<SkillName, string>>; skillZips?: Partial<Record<SkillName, string>>; manifest: string };
   cliPath?: string;
   actions: string[];
   nextSteps: string[];
@@ -44,6 +46,7 @@ export interface ManagedRefreshReport {
 export interface SetupDependencies {
   /** Legacy single-skill fixture. Production setup installs the bundled skill. */
   source?: string;
+  grokBotWorkflowsDir?: string;
   /** Complete bundle override for isolated multi-skill tests. */
   sources?: Partial<Record<SkillName, string>>;
   version?: string;
@@ -121,29 +124,38 @@ async function snapshot(path: string): Promise<Snapshot> {
   } catch (error) { if (missing(error)) return null; throw error; }
 }
 
-async function sourceFiles(root: string, prefix = ''): Promise<Record<string, Buffer>> {
-  await noSymlink(root);
-  const result: Record<string, Buffer> = {};
-  for (const entry of (await readdir(join(root, prefix), { withFileTypes: true })).sort((a, b) => a.name.localeCompare(b.name))) {
-    const name = prefix ? `${prefix}/${entry.name}` : entry.name;
-    if (entry.isDirectory()) Object.assign(result, await sourceFiles(root, name));
-    else if (entry.isFile()) result[name] = await readFile(join(root, name));
-    else throw new Error('Skill source must contain only regular files and directories.');
+async function grokBotSkillPath(options: SetupOptions, dependencies: SetupDependencies) {
+  if (options.client !== 'grok-bot') return;
+  const env = options.env ?? process.env;
+  const explicit = dependencies.grokBotWorkflowsDir ?? options.grokBotWorkflowsDir ?? env.GROK_BOT_WORKFLOWS_DIR;
+  if (explicit === '') return;
+  const roots = explicit ? [resolve(explicit)] : [join(options.home ?? homedir(), 'agent-data', 'workflows')];
+  const linuxRoot = '/home/box/agent-data/workflows';
+  if (!explicit && !options.home && process.platform === 'linux' && roots[0] !== linuxRoot) roots.push(linuxRoot);
+  for (const root of roots) {
+    await noSymlink(root);
+    try {
+      if (!(await lstat(root)).isDirectory()) throw new Error('Expected a Grok Bot workflows directory.');
+    } catch (error) {
+      if (!missing(error)) throw error;
+      if (!explicit) continue;
+    }
+    return join(root, 'steercards');
   }
-  return result;
 }
 
-async function checkSkillTree(path: string): Promise<boolean> {
+async function checkSkillTree(path: string, prefix = '', names = new Set<string>()): Promise<Set<string> | undefined> {
   await noSymlink(path);
   try {
     const stat = await lstat(path);
     if (!stat.isDirectory()) throw new Error(`Expected a skill directory: ${path}`);
     for (const entry of await readdir(path, { withFileTypes: true })) {
-      if (entry.isDirectory()) await checkSkillTree(join(path, entry.name));
-      else if (!entry.isFile()) throw new Error(`Refusing a symbolic link or special file in skill directory: ${path}`);
+      if (entry.isDirectory()) await checkSkillTree(join(path, entry.name), prefix + entry.name + '/', names);
+      else if (entry.isFile()) names.add(prefix + entry.name);
+      else throw new Error(`Refusing a symbolic link or special file in skill directory: ${path}`);
     }
-    return true;
-  } catch (error) { if (missing(error)) return false; throw error; }
+    return names;
+  } catch (error) { if (missing(error)) return; throw error; }
 }
 
 function parseJsonc(text: string): ObjectValue {
@@ -273,6 +285,12 @@ function retiredPath(paths: SetupReport['paths']): string {
   return join(dirname(paths.skillZip!), `${retiredSkill}-skill.zip`);
 }
 
+function validateSkillFiles(files: ObjectValue): asserts files is Record<string, string> {
+  for (const [path, digest] of Object.entries(files)) {
+    if (!path || isAbsolute(path) || path.includes('\\') || path.split('/').some(part => !part || part === '.' || part === '..') || typeof digest !== 'string') throw new Error('Setup manifest has invalid skill ownership.');
+  }
+}
+
 function readManifest(bytes: Buffer, client: string, paths: SetupReport['paths']): Manifest {
   let value: ObjectValue;
   try { value = JSON.parse(bytes.toString('utf8')) as ObjectValue; }
@@ -283,7 +301,7 @@ function readManifest(bytes: Buffer, client: string, paths: SetupReport['paths']
   const { skills: expectedPaths, skillZips: expectedZips, ...expectedLegacy } = paths;
   if (!isDeepStrictEqual(legacyPaths, expectedLegacy)) throw invalid();
   if (isShellClient(client)) {
-    if (value.schemaVersion !== 3 || value.config !== undefined) throw invalid();
+    if ((client !== 'grok-bot' && value.schemaVersion !== 3) || value.config !== undefined) throw invalid();
   } else {
     if (!object(value.config) || !object(value.config.fields)) throw invalid();
     for (const name of fieldNames) if (typeof value.config.fields[name] !== 'string') throw new Error('Setup manifest has invalid configuration ownership.');
@@ -295,11 +313,12 @@ function readManifest(bytes: Buffer, client: string, paths: SetupReport['paths']
     if (recordedPaths !== undefined || recordedZips !== undefined || !object(value.skill)) throw invalid();
     ownership = { steercards: value.skill };
   } else {
-    if (!object(value.skills) || !own(value.skills, 'steercards')) throw invalid();
-    ownership = value.skills;
-    const recorded = client === 'claude-desktop' ? recordedZips : recordedPaths;
+    const skills = value.skills === undefined && client === 'grok-bot' ? {} : value.skills;
+    if (!object(skills) || (client === 'claude-desktop' && !own(skills, 'steercards'))) throw invalid();
+    ownership = skills;
+    const recorded = client === 'claude-desktop' ? recordedZips : recordedPaths ?? {};
     const expected = client === 'claude-desktop' ? expectedZips : expectedPaths;
-    if (!object(recorded) || (client === 'claude-desktop' ? recordedPaths : recordedZips) !== undefined || !isDeepStrictEqual(Object.keys(recorded).sort(), Object.keys(ownership).sort())) throw invalid();
+    if (!object(recorded) || (client === 'claude-desktop' ? recordedPaths : recordedZips) !== undefined || Object.keys(ownership).some(name => !own(recorded, name))) throw invalid();
     for (const [name, path] of Object.entries(recorded)) {
       const destination = name === retiredSkill ? retiredPath(paths) : expected?.[name as SkillName];
       if (typeof destination !== 'string' || path !== destination) throw invalid();
@@ -307,9 +326,7 @@ function readManifest(bytes: Buffer, client: string, paths: SetupReport['paths']
   }
   for (const [name, skill] of Object.entries(ownership)) {
     if ((name !== retiredSkill && !skillNames.includes(name as SkillName)) || !object(skill) || !object(skill.files) || !own(skill.files, 'SKILL.md') || (client === 'claude-desktop' && typeof skill.zipHash !== 'string')) throw new Error('Setup manifest has invalid skill ownership.');
-    for (const [path, digest] of Object.entries(skill.files)) {
-      if (!path || isAbsolute(path) || path.includes('\\') || path.split('/').some(part => !part || part === '.' || part === '..') || typeof digest !== 'string') throw new Error('Setup manifest has invalid skill ownership.');
-    }
+    validateSkillFiles(skill.files);
   }
   if (value.options.url !== undefined && typeof value.options.url !== 'string' || value.options.envFile !== undefined && typeof value.options.envFile !== 'string') throw new Error('Setup manifest has invalid options.');
   return { ...value, schemaVersion: value.schemaVersion === 3 ? 3 : 2, skills: ownership } as unknown as Manifest;
@@ -360,6 +377,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   const zipPaths = zipPath ? Object.fromEntries(skillNames.map(name => [name, join(dirname(zipPath!), `${name}-skill.zip`)])) as Record<SkillName, string> : undefined;
   const expectedPaths: SetupReport['paths'] = { ...(configPath ? { config: configPath } : {}), ...(skillPath ? { skill: skillPath, skills: skillPaths } : { skillZip: zipPath, skillZips: zipPaths }), manifest: join(cwd, '.steercards', 'setup', `${client}.json`) };
   const paths: SetupReport['paths'] = { ...expectedPaths, ...(skillPaths ? { skills: Object.fromEntries(managedNames.map(name => [name, skillPaths[name]])) } : { skillZips: Object.fromEntries(managedNames.map(name => [name, zipPaths![name]])) }) };
+  const workflow = await grokBotSkillPath(options, dependencies);
   const lockPath = !configPath || (options.cliOnly && client === 'claude-desktop') ? `${paths.manifest}.lock` : `${configPath}.steercards-setup.lock`;
   const baselines = new Map<string, Snapshot>();
   const remember = async (path: string): Promise<Snapshot> => {
@@ -441,41 +459,76 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
     if (effective.url) defaults.push('--url', validateMcpUrl(effective.url));
     if (effective.envFile) defaults.push('--env-file', effective.envFile);
     const target = runtimePath ? '../runtime/' + client + '/' + version + '/cli.mjs' : pathToFileURL(join(packageRoot, 'dist', 'cli.js')).href;
-    const launcher = Buffer.from('process.argv.splice(2, 0, ' + defaults.map(arg => JSON.stringify(arg)).join(', ') + ');\n'
+    const makeLauncher = (target: string) => Buffer.from('process.argv.splice(2, 0, ' + defaults.map(arg => JSON.stringify(arg)).join(', ') + ');\n'
       + 'await import(' + JSON.stringify(target) + ');\n');
+    const launcher = makeLauncher(target);
     const existing = await remember(cliPath);
     launcherHash = hash(launcher);
-    if (existing && !existing.bytes.equals(launcher) && hash(existing.bytes) !== previous?.launcherHash) throw new Error('Project CLI launcher was edited. Back it up and review it before updating.');
+    // Without a manifest, accept only the exact generated launcher for an older pin.
+    const pin = existing?.bytes.toString().match(/\/runtime\/[^/]+\/(\d+\.\d+\.\d+)\/cli\.mjs/)?.[1];
+    const legacyLauncher = client === 'grok-bot' && !previous?.launcherHash && pin && existing?.bytes.equals(makeLauncher(`../runtime/${client}/${pin}/cli.mjs`));
+    if (existing && !legacyLauncher && !existing.bytes.equals(launcher) && hash(existing.bytes) !== previous?.launcherHash) throw new Error('Project CLI launcher was edited. Back it up and review it before updating.');
     plan.set(cliPath, launcher);
   }
+  async function planSkill(directory: string, skillName: SkillName, files: Record<string, Buffer>, previousSkill?: SkillOwnership) {
+    const existing = await checkSkillTree(directory);
+    const untracked = existing && !previousSkill;
+    for (const [name, digest] of Object.entries(previousSkill?.files ?? {})) {
+      const path = join(directory, name);
+      const before = await remember(path);
+      // Accept a manual merge only when it exactly matches the incoming bytes.
+      if (!before || (hash(before.bytes) !== digest && (!own(files, name) || !before.bytes.equals(files[name])))) throw new Error(`Managed skill file was changed or removed: ${skillName}/${name}. Back up your edits, restore missing files and compare with this package's bundled skill. Rerun setup when the managed file exactly matches the incoming bundle; distinct local edits remain protected. No files were changed.`);
+      if (!own(files, name)) plan.set(path, null);
+    }
+    let adopting = false;
+    for (const [name, bytes] of Object.entries(files)) {
+      const path = join(directory, name);
+      const before = await remember(path);
+      if (untracked && !before?.bytes.equals(bytes)) {
+        adopting = true;
+        if (skillName !== 'steercards' || !existing.has('SKILL.md')) throw new Error(`Existing skill is incomplete: ${skillName}/${name}.`);
+      }
+      if (before && !before.bytes.equals(bytes) && (!previousSkill || !own(previousSkill.files, name))) {
+        const known = skillName === 'steercards' && (legacySkillHashes[name]?.includes(hash(before.bytes))
+          || (name === 'SKILL.md' && before.bytes.equals(await readFile(join(skillRoots.steercards, name)))));
+        if (!known) throw new Error(`An unmanaged skill file differs: ${skillName}/${name}. Review and move the skill directory before retrying; no files were changed.`);
+      }
+      plan.set(path, bytes);
+    }
+    // Exact installations can retain independent notes. Require a clean tree
+    // before taking ownership of a partial or older bundle.
+    if (adopting && existing && [...existing].some(name => !own(files, name))) {
+      throw new Error('Existing skill contains unrecognized files. Review it before upgrading.');
+    }
+  }
+
   const skills: Manifest['skills'] = {};
   // Validate every bundle and destination before creating any files or redeeming
   // a one-use setup code.
   for (const skillName of managedNames) {
-    const files = await sourceFiles(await canonicalBase(sources[skillName]!));
+    const files = await bundledSkillFiles(client, skillName, dependencies.sources?.[skillName] ?? dependencies.source);
     if (!files['SKILL.md']) throw new Error(`Skill source is missing SKILL.md: ${skillName}.`);
     const fileHashes = Object.fromEntries(Object.entries(files).map(([name, bytes]) => [name, hash(bytes)]));
     const previousSkill = previous?.skills[skillName];
     const targetDirectory = skillPaths?.[skillName];
-    if (targetDirectory) {
-      const exists = await checkSkillTree(targetDirectory);
-      if (previousSkill) {
-        for (const [name, digest] of Object.entries(previousSkill.files)) {
-          const before = await remember(join(targetDirectory, name));
-          const incoming = files[name];
-          // A manual merge may already contain the exact incoming bytes while
-          // the manifest still records the previous release.
-          if (!before || (hash(before.bytes) !== digest && (!incoming || !before.bytes.equals(incoming)))) throw new Error(`Managed skill file was changed or removed: ${skillName}/${name}. Back up your edits, restore missing files and compare with this package's bundled skill. Rerun setup when the managed file exactly matches the incoming bundle; distinct local edits remain protected. No files were changed.`);
-          if (!own(files, name)) plan.set(join(targetDirectory, name), null);
+    if (targetDirectory) await planSkill(targetDirectory, skillName, files, previousSkill);
+    if (workflow && skillName === 'steercards') {
+      // Workflows are shared across projects. Store ownership beside the shared copy.
+      const marker = join(workflow, '.steercards.json');
+      const before = await remember(marker);
+      let ownership: SkillOwnership | undefined;
+      if (before) {
+        let record: unknown;
+        try { record = JSON.parse(before.bytes.toString()); }
+        catch { throw new Error('Invalid Grok Bot workflow ownership record.'); }
+        if (!object(record) || record.client !== 'grok-bot' || !object(record.files) || !own(record.files, 'SKILL.md')) {
+          throw new Error('Invalid Grok Bot workflow ownership record.');
         }
+        validateSkillFiles(record.files);
+        ownership = { files: record.files };
       }
-      for (const [name, bytes] of Object.entries(files)) {
-        const target = join(targetDirectory, name);
-        const before = await remember(target);
-        if (before && (!previousSkill || !own(previousSkill.files, name)) && !before.bytes.equals(bytes)) throw new Error(`An unmanaged skill file differs: ${skillName}/${name}. Review and move the skill directory before retrying; no files were changed.`);
-        if (exists && !previousSkill && !before) throw new Error(`Existing skill is incomplete: ${skillName}/${name}. Review and move the skill directory before retrying; no files were changed.`);
-        plan.set(target, bytes);
-      }
+      await planSkill(workflow, skillName, files, ownership);
+      plan.set(marker, Buffer.from(JSON.stringify({ client, files: fileHashes }, null, 2) + '\n'));
     }
     let zipHash: string | undefined;
     const targetZip = zipPaths?.[skillName];
@@ -497,7 +550,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   }
   const actions = [...plan].map(([path, bytes]) => `${bytes === null ? 'remove' : baselines.get(path) ? 'update' : 'create'} ${path}`);
   const nextSteps = cliPath ? [
-    `From the project run node -- ".steercards/cli/${client}.mjs" doctor --connect, then tools or card CARD_KEY.`,
+    `From the project run ${client === 'grok-bot' ? 'env -u STEERCARDS_AGENT_KEY ' : ''}node -- ".steercards/cli/${client}.mjs" doctor --connect, then tools or card CARD_KEY.`,
     ...(reviewConfig ? [`Review the steercards entry in ${configPath}. If present, remove it manually after checking its custom settings and other projects that use it.`] : []),
     ...(client === 'claude-desktop' ? ['Use a shell-enabled project session to run the CLI.'] : []),
   ] : client === 'claude-desktop'
@@ -506,6 +559,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   if (retainedWorkflow) nextSteps.push(`Review the customized workflow skill at ${retainedWorkflow}. Its files were preserved.`);
   if (retired && zipPath) nextSteps.push('Remove the retired workflow skill from Claude Desktop if you previously uploaded it.');
   const report: SetupReport = { client, version, ...(cliPath ? { cliPath } : {}), status: options.dryRun ? 'dry-run' : plan.size ? previous ? 'updated' : 'installed' : 'unchanged', paths, actions, nextSteps };
+  if (workflow) report.paths = { ...paths, grokBotSkill: workflow };
   if (options.dryRun) { await dependencies.afterPreflight?.({ cwd, envFile: effective.envFile, url: effective.url, dryRun: true }); return report; }
   if (!plan.size && !dependencies.afterPreflight) return report;
 
@@ -521,14 +575,17 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
     try { await mkdir(path, { mode: 0o700 }); createdDirectories.push(path); }
     catch (error) { if ((error as NodeJS.ErrnoException).code !== 'EEXIST') throw error; await noSymlink(path); if (!(await lstat(path)).isDirectory()) throw new Error(`Expected a setup directory: ${path}`); }
   }
-  let locked = false;
+  const locks: string[] = [];
   const attempted: string[] = [];
   try {
-    await ensureDirectory(dirname(lockPath));
-    try { await writeFile(lockPath, `${process.pid}\n`, { flag: 'wx', mode: 0o600 }); locked = true; }
-    catch (error) {
-      if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`Another setup holds ${lockPath}. Wait for it to finish; remove a stale lock only after checking no setup is running.`);
-      throw error;
+    // Different projects may update the same auto-discovered workflow.
+    for (const path of workflow ? [lockPath, join(dirname(workflow), '.steercards-setup.lock')] : [lockPath]) {
+      await ensureDirectory(dirname(path));
+      try { await writeFile(path, `${process.pid}\n`, { flag: 'wx', mode: 0o600 }); locks.push(path); }
+      catch (error) {
+        if ((error as NodeJS.ErrnoException).code === 'EEXIST') throw new Error(`Another setup holds ${path}. Wait for it to finish; remove a stale lock only after checking no setup is running.`);
+        throw error;
+      }
     }
     await dependencies.beforeCommit?.();
     for (const [path, before] of baselines) {
@@ -536,6 +593,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
       if (!sameSnapshot(before, now)) throw new Error('A setup destination changed during preflight. Retry after reviewing the client configuration and skill; no files were changed.');
     }
     for (const name of managedNames) if (skillPaths) await checkSkillTree(skillPaths[name]);
+    if (workflow) await checkSkillTree(workflow);
     if (dependencies.afterPreflight) {
       // Exercise destination directories before a one-use credential is consumed.
       for (const parent of new Set([...plan.keys()].map(path => dirname(path)))) {
@@ -580,7 +638,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
     if (rollbackFailed) throw new Error('Setup failed and rollback could not restore every file. Review the client config, skill, and setup manifest before retrying.');
     throw error;
   } finally {
-    if (locked) await rm(lockPath, { force: true });
+    for (const path of locks.reverse()) await rm(path, { force: true });
     for (const path of createdDirectories.reverse()) {
       try { await rmdir(path); }
       catch (error) { if (!missing(error) && !['ENOTEMPTY', 'EEXIST'].includes((error as NodeJS.ErrnoException).code ?? '')) throw error; }

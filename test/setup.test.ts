@@ -470,7 +470,7 @@ test('setup still upgrades the original single-skill manifest', async t => {
 for (const [client, dir] of [['grok-bot', '.claude'], ['generic', '.agents']]) {
   test(`${client}: shell setup owns only the CLI and skill and protects edits on upgrade`, async t => {
     const { cwd, home, source } = await fixture(t);
-    const options = { client, cwd, home, local: true };
+    const options = { client, cwd, home, env: {}, local: true };
     const deps = { source, version: '0.11.0' };
     const existing = join(cwd, '.mcp.json');
     await put(existing, '{"mcpServers":{"steercards":{"command":"custom"}}}');
@@ -507,3 +507,161 @@ for (const [client, dir] of [['grok-bot', '.claude'], ['generic', '.agents']]) {
     assert.deepEqual(await readdir(home), []);
   });
 }
+
+test('Grok Bot syncs the complete workflow transactionally across project upgrades', async t => {
+  const { root, cwd, home, source } = await fixture(t);
+  const workflows = join(home, 'workflows');
+  const workflow = join(workflows, 'steercards');
+  const options = { client: 'grok-bot', cwd, local: true, home, env: {}, grokBotWorkflowsDir: workflows };
+  const preview = await setup({ ...options, dryRun: true });
+  assert.equal(preview.paths.grokBotSkill, workflow);
+  assert.ok(preview.actions.some(action => action.includes(join(workflow, 'SKILL.md'))));
+  assert.deepEqual(await readdir(home), []);
+  assert.deepEqual(await readdir(cwd), []);
+  await put(join(workflows, 'other', 'SKILL.md'), 'unrelated');
+  const old = await setup(options, { version: '0.17.0', source });
+  const baseline = await tree(root);
+  await assert.rejects(setup(options, { beforeWrite: async path => {
+    if (path === old.paths.manifest) throw new Error('injected failure');
+  } }), /injected failure/);
+  assert.deepEqual(await tree(root), baseline);
+  const { status, paths } = await setup(options);
+  assert.equal(status, 'updated');
+  assert.equal(paths.skill, join(cwd, '.claude', 'skills', 'steercards'));
+  assert.equal(paths.grokBotSkill, workflow);
+  const copy = await tree(workflow);
+  delete copy['.steercards.json'];
+  assert.deepEqual(copy, await tree(paths.skill!));
+  assert.match(await readFile(join(workflow, 'SKILL.md'), 'utf8'), /^---\nname: steercards\ndescription: .*Grok Bot/);
+  for (const name of ['references/codex-usage.md', 'scripts/codex-usage.mjs']) assert.ok(copy[name]);
+  assert.equal((await setup(options)).status, 'unchanged');
+  await setup({ ...options, cwd: join(root, 'second') });
+  assert.equal(await readFile(join(workflows, 'other', 'SKILL.md'), 'utf8'), 'unrelated');
+  await writeFile(join(workflow, 'SKILL.md'), 'custom workflow');
+  const edited = await tree(root);
+  await assert.rejects(setup(options), /Managed skill file/);
+  assert.deepEqual(await tree(root), edited);
+});
+
+test('Grok Bot only auto-discovers an existing default root', async t => {
+  const { cwd, home } = await fixture(t);
+  const options = { client: 'grok-bot', cwd, home, local: true, env: {} };
+  assert.equal((await setup(options)).paths.grokBotSkill, undefined);
+  assert.deepEqual(await readdir(home), []);
+  const root = join(home, 'agent-data', 'workflows');
+  await mkdir(root, { recursive: true });
+  const disabled = { ...options, env: { GROK_BOT_WORKFLOWS_DIR: '' } };
+  assert.equal((await setup(disabled)).paths.grokBotSkill, undefined);
+  assert.deepEqual(await readdir(root), []);
+  assert.equal((await setup(options)).paths.grokBotSkill, join(root, 'steercards'));
+  await rm(root, { recursive: true });
+  assert.equal((await setup(options)).paths.grokBotSkill, undefined);
+  await assert.rejects(lstat(root), { code: 'ENOENT' });
+});
+
+test('Grok Bot refuses redirected workflow roots and nested links', { skip: process.platform === 'win32' }, async t => {
+  const { root, cwd, home } = await fixture(t);
+  const workflows = join(root, 'workflows');
+  const options = { client: 'grok-bot', cwd, local: true };
+  await symlink(home, workflows);
+  await assert.rejects(setup(options, { grokBotWorkflowsDir: workflows }), /symbolic link/);
+  await rm(workflows);
+  await mkdir(join(workflows, 'steercards'), { recursive: true });
+  await symlink(home, join(workflows, 'steercards', 'scripts'));
+  await assert.rejects(setup(options, { grokBotWorkflowsDir: workflows }), /symbolic link/);
+  assert.deepEqual(await readdir(cwd), []);
+  assert.deepEqual(await readdir(home), []);
+});
+
+for (const mode of ['managed', 'no manifest', 'install.json only']) {
+  test(`Grok Bot upgrades the full 0.18.0 skill with ${mode} and preserves .env bytes`, async t => {
+    const { cwd, home } = await fixture(t);
+    const options = { client: 'grok-bot', cwd, home, env: {} };
+    // 0.18.0 shipped the shared bundle and tracked it in .steercards/setup/grok-bot.json.
+    const { paths } = await setup(options, { version: '0.18.0', source: 'skills/steercards' });
+    const guide = join(paths.skill!, 'SKILL.md');
+    assert.deepEqual(await readFile(guide), await readFile('skills/steercards/SKILL.md'));
+    const install = join(cwd, '.steercards', 'install.json');
+    const manifest = await readFile(paths.manifest);
+    if (mode === 'install.json only') await writeFile(install, manifest);
+    if (mode !== 'managed') await rm(paths.manifest);
+    const auth = Buffer.from('# keep spacing\r\nSTEERCARDS_AGENT_KEY="fixture-key"\r\nSTEERCARDS_AGENT_PROFILE_ID=11111111-1111-4111-8111-111111111111');
+    await writeFile(join(cwd, '.env'), auth);
+
+    assert.equal((await setup(options)).status, mode === 'managed' ? 'updated' : 'installed');
+    assert.deepEqual(await readFile(guide), await readFile('skills/grok-bot/steercards/SKILL.md'));
+    assert.equal((await setup(options)).status, 'unchanged');
+    assert.deepEqual(await readFile(join(cwd, '.env')), auth);
+    if (mode === 'install.json only') assert.deepEqual(await readFile(install), manifest);
+  });
+}
+
+for (const mode of ['managed', 'missing entry', 'no manifest', 'schema 2']) {
+  test(`Grok Bot upgrades a partial 0.17.0 skill with ${mode} and preserves auth bytes`, async t => {
+    const { cwd, home, source } = await fixture(t);
+    const options = { client: 'grok-bot', cwd, home, env: {} };
+    await rm(join(source, 'references', 'work.md'));
+    await writeFile(join(source, 'SKILL.md'), await readFile('skills/steercards/SKILL.md'));
+    const guide = await readFile('skills/steercards/references/live-link.md', 'utf8');
+    const oldGuide = guide.replace(/^Before processing an assignment.*\n\n/m, '');
+    assert.notEqual(oldGuide, guide);
+    await put(join(source, 'references', 'live-link.md'), oldGuide);
+    const { paths } = await setup(options, { source, version: '0.17.0' });
+    const manifest = JSON.parse(await readFile(paths.manifest, 'utf8'));
+    if (mode === 'no manifest') await rm(paths.manifest);
+    if (mode === 'missing entry' || mode === 'schema 2') {
+      delete manifest.skills.steercards;
+      if (mode === 'schema 2') {
+        manifest.schemaVersion = 2;
+        delete manifest.launcherHash;
+        delete manifest.paths.skills;
+      }
+      await writeFile(paths.manifest, JSON.stringify(manifest));
+    }
+    const auth = Buffer.from('# preserved\r\nSTEERCARDS_AGENT_KEY="fixture-key"\r\nSTEERCARDS_AGENT_PROFILE_ID=11111111-1111-4111-8111-111111111111\r\n');
+    await writeFile(join(cwd, '.env'), auth);
+    await setup(options);
+    assert.deepEqual(await readFile(join(cwd, '.env')), auth);
+    const skill = paths.skill!;
+    assert.match(await readFile(join(skill, 'SKILL.md'), 'utf8'), /grok-bot\.mjs/);
+    for (const file of ['references/live-link.md', 'references/codex-usage.md', 'scripts/codex-usage.mjs']) {
+      assert.deepEqual(await readFile(join(skill, file)), await readFile(join('skills/steercards', file)));
+    }
+    assert.equal((await setup(options)).status, 'unchanged');
+  });
+}
+
+test('Grok Bot refuses custom files even with valid Steercards frontmatter', async t => {
+  const { cwd, home } = await fixture(t);
+  const options = { client: 'grok-bot', cwd, home, env: {}, local: true };
+  const skill = join(cwd, '.claude', 'skills', 'steercards');
+  const original = await readFile('skills/steercards/SKILL.md', 'utf8');
+  for (const name of ['SKILL.md', 'references/cards.md', 'my-notes.md']) {
+    await put(join(skill, 'SKILL.md'), original);
+    await put(join(skill, name), original + '\nLocal changes');
+    const before = await tree(cwd);
+    await assert.rejects(setup(options), /unmanaged skill file|unrecognized files/);
+    assert.deepEqual(await tree(cwd), before);
+    await rm(join(skill, name));
+  }
+});
+
+test('workflow ownership cannot redirect removals and concurrent projects respect the workflow lock', async t => {
+  const { cwd, home, root } = await fixture(t);
+  const options = { client: 'grok-bot', cwd, local: true, env: { GROK_BOT_WORKFLOWS_DIR: home } };
+  const lock = join(home, '.steercards-setup.lock');
+  await put(lock, 'another project');
+  await assert.rejects(setup(options), /Another setup holds/);
+  assert.deepEqual(await readdir(cwd), []);
+  assert.equal(await readFile(lock, 'utf8'), 'another project');
+  await rm(lock);
+  const { paths } = await setup(options);
+  const marker = join(paths.grokBotSkill!, '.steercards.json');
+  const record = JSON.parse(await readFile(marker, 'utf8'));
+  await put(join(home, 'other', 'notes'), 'mine');
+  record.files['../other/notes'] = createHash('sha256').update('mine').digest('hex');
+  await writeFile(marker, JSON.stringify(record));
+  const before = await tree(root);
+  await assert.rejects(setup(options), /invalid skill ownership/);
+  assert.deepEqual(await tree(root), before);
+});
