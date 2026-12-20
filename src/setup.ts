@@ -133,14 +133,21 @@ async function grokBotSkillPath(options: SetupOptions, dependencies: SetupDepend
   const linuxRoot = '/home/box/agent-data/workflows';
   if (!explicit && !options.home && process.platform === 'linux' && roots[0] !== linuxRoot) roots.push(linuxRoot);
   for (const root of roots) {
-    await noSymlink(root);
+    // Grok Bot may link agent-data, but the workflows directory itself must be real.
+    let resolvedRoot: string;
     try {
-      if (!(await lstat(root)).isDirectory()) throw new Error('Expected a Grok Bot workflows directory.');
+      const stat = await lstat(root);
+      if (stat.isSymbolicLink()) throw new Error(`Refusing a symbolic link in setup path: ${root}`);
+      if (!stat.isDirectory()) throw new Error('Expected a Grok Bot workflows directory.');
+      resolvedRoot = await realpath(root);
     } catch (error) {
       if (!missing(error)) throw error;
       if (!explicit) continue;
+      resolvedRoot = join(await canonicalBase(dirname(root)), basename(root));
     }
-    return join(root, 'steercards');
+    const destination = join(resolvedRoot, 'steercards');
+    await noSymlink(destination);
+    return destination;
   }
 }
 
@@ -384,7 +391,8 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
     if (!baselines.has(path)) baselines.set(path, await snapshot(path));
     return baselines.get(path)!;
   };
-  await noSymlink(lockPath);
+  const lockPaths = workflow ? [lockPath, join(dirname(workflow), '.steercards-setup.lock')] : [lockPath];
+  for (const path of lockPaths) await noSymlink(path);
   const manifestBefore = await remember(paths.manifest);
   const previous = manifestBefore ? readManifest(manifestBefore.bytes, client, expectedPaths) : undefined;
   if (previous && Object.keys(previous.skills).some(name => name !== retiredSkill && !managedNames.includes(name as SkillName))) throw new Error('Setup sources omit a previously managed skill. No files were changed.');
@@ -579,7 +587,7 @@ export async function setup(options: SetupOptions, dependencies: SetupDependenci
   const attempted: string[] = [];
   try {
     // Different projects may update the same auto-discovered workflow.
-    for (const path of workflow ? [lockPath, join(dirname(workflow), '.steercards-setup.lock')] : [lockPath]) {
+    for (const path of lockPaths) {
       await ensureDirectory(dirname(path));
       try { await writeFile(path, `${process.pid}\n`, { flag: 'wx', mode: 0o600 }); locks.push(path); }
       catch (error) {
