@@ -7,12 +7,12 @@ const transitions = new Set(['start_card','submit_card','set_card_property_value
 const checkpoints = new Set(['update_card','add_comment','clear_agent_status','archive_card','restore_card',
   'link_cards','unlink_cards','finish_agent_run','submit_completion_report']);
 export type Change = {tool:string;cardId?:number;statusChanged?:boolean;agentProfileId?:string};
-type ProductData = {card?:{id?:number};agentStatus?:{cardId?:number};comment?:{cardId?:number};cardId?:number;statusChanged?:boolean};
+type ProductData = {run?:{cardId?:number};agentRun?:{cardId?:number};card?:{id?:number};agentStatus?:{cardId?:number};comment?:{cardId?:number};cardId?:number;statusChanged?:boolean};
 
 export function usageChange(tool:string,raw:unknown,args:Record<string,unknown>,defaultProfileId?:string):Change {
   const agentProfileId = args.agentProfileId ?? defaultProfileId;
   const data = raw as ProductData | undefined;
-  const id = data?.card?.id ?? data?.agentStatus?.cardId ?? data?.comment?.cardId ?? data?.cardId ?? args.cardId;
+  const id = data?.card?.id ?? data?.agentStatus?.cardId ?? data?.comment?.cardId ?? data?.cardId ?? data?.run?.cardId ?? data?.agentRun?.cardId ?? args.cardId;
   return {tool,cardId:typeof id==='number' && Number.isSafeInteger(id) && id>0 ? id : undefined,
     statusChanged:data?.statusChanged,agentProfileId:typeof agentProfileId==='string' ? agentProfileId : undefined};
 }

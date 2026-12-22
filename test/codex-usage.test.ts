@@ -1,6 +1,6 @@
 import { test } from 'node:test';
 import assert from 'node:assert/strict';
-import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, writeFile } from 'node:fs/promises';
+import { appendFile, copyFile, mkdir, mkdtemp, readFile, rm, stat, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -281,4 +281,169 @@ test('only canonical launchers qualify, with directory preference and explicit a
   assert.match(run(1,...args).error,/--client/);
   await install('codex');
   for(const alias of ['codex-cli','codex-app']) assert.equal(run(0,...args,'--client',alias).client,'codex');
+});
+
+async function project(t: import('node:test').TestContext) {
+  const fixture = await external(t);
+  const { root, env, thread, first, second, emit, usage, copy, install } = fixture;
+  await copy('.claude');
+  await install('claude-code');
+  await emit(usage(first, 'one'), usage(second, 'two'));
+  await writeFile(join(root, 'exec'), JSON.stringify({type:'thread.started',thread_id:thread}));
+  const runtime = new URL('../dist/pinned-runtime.mjs', import.meta.url).href;
+  const cli = join(root, '.steercards', 'cli');
+  const launcher = join(cli, 'grok-bot.mjs');
+  await install('grok-bot');
+  const fake = await readFile(launcher, 'utf8');
+  await writeFile(launcher, `
+    if (['usage','codex-exec'].includes(process.argv[2])) {
+      process.argv.splice(2,0,'--project-file','--cwd',${JSON.stringify(root)});
+      await import('${runtime}');
+    } else await import('./fake.mjs');
+  `);
+  await writeFile(join(cli, 'fake.mjs'), fake);
+  function invoke(...args: string[]) {
+    const result = spawnSync(process.execPath, ['--', launcher, ...args], {cwd:root,env,encoding:'utf8',timeout:15000});
+    assert.ifError(result.error);
+    return result;
+  }
+  return {...fixture, invoke, cli, marker:join(root,'.steercards','usage','reported','101.json')};
+}
+
+test('usage report infers the client, scopes key lookups and defaults exec captures to all turns', async t => {
+  const {invoke, calls, run, thread, first, marker} = await project(t);
+  const args = ['SC-1549','--workspace','44','--exec-json','exec'];
+  for (const id of ['0','1.1','9007199254740992']) assert.match(run(1,'101','--thread',thread,'--workspace',id).error,/workspace/);
+  assert.equal(run(0,...args,'--client','claude-code').turns.length,2);
+  await rm(marker);
+  const report = (...options:string[]) => {
+    const result = invoke('usage','report',...options,'--json');
+    assert.equal(result.status,0);
+    return JSON.parse(result.stdout);
+  };
+  assert.equal(report('101','--exec-json','exec','--turn',first,'--client=claude-code','--dry-run').client,'claude-code');
+  await assert.rejects(readFile(marker),{code:'ENOENT'});
+  const result = report(...args);
+  assert.equal(result.client,'grok-bot');
+  assert.equal(result.turns.length,2);
+  const rows = await calls();
+  for (const i of [0,3]) assert.deepEqual(rows[i].args,['card','SC-1549','--workspace','44']);
+  assert.equal(rows[4].name,'grok-bot');
+  const saved = JSON.parse(await readFile(marker,'utf8'));
+  assert.equal(saved.threadId,thread);
+  assert.equal(saved.turnCount,2);
+  assert.ok(saved.timestamp);
+});
+
+test('codex-exec captures privately, reports even on failure and gives a safe retry', {skip:process.platform==='win32'}, async t => {
+  const {invoke, root, env, calls, marker, first} = await project(t);
+  env.STEERCARDS_CODEX_BIN = join(root,'stub.cjs');
+  await writeFile(env.STEERCARDS_CODEX_BIN,`#!/usr/bin/env node
+    const fs = require('node:fs');
+    const args = process.argv.slice(2);
+    if (args[0] !== 'exec' || args.filter(a=>a==='--json').length!==1 || !args.includes('PRIVATE')) process.exit(99);
+    if (!process.env.NO_THREAD) console.log(fs.readFileSync('exec','utf8'));
+    console.log(JSON.stringify({type:'item.completed',item:{type:'agent_message',text:'PRIVATE'}}));
+    console.error('stub stderr');
+    process.exitCode = Number(process.env.STUB_EXIT || 0);
+  `,{mode:0o700});
+  const profile = randomUUID();
+  const args = ['codex-exec','SC-1549','--workspace','44','--work','QA pass','--profile',profile,'--title','Review'];
+  const success = invoke(...args,'--json-out','capture file','--','exec','PRIVATE');
+  assert.equal(success.status,0);
+  assert.match(success.stderr,/stub stderr/);
+  const file = JSON.parse(success.stdout).jsonOut;
+  assert.equal(file,join(root,'capture file'));
+  assert.equal((await stat(file)).mode & 0o777,0o600);
+  assert.equal(JSON.parse(await readFile(marker,'utf8')).turnCount,2);
+  const rows = await calls();
+  assert.deepEqual(rows[0].args,['card','SC-1549','--workspace','44']);
+  assert.equal(rows[1].payload.agentProfileId,profile);
+  assert.equal(rows[1].payload.title,'Review');
+  assert.equal(rows[1].payload.workItems[0].name,'QA pass');
+  env.TMPDIR = root;
+  env.STUB_EXIT = '7';
+  assert.equal(invoke(...args,'--json','PRIVATE').status,7);
+  assert.equal((await calls()).length,6);
+  delete env.STUB_EXIT;
+  env.FAIL_TURN = first;
+  await rm(marker);
+  const failed = invoke(...args,'--','PRIVATE');
+  assert.equal(failed.status,0);
+  assert.match(failed.stderr,/Warning:.*usage report failed/);
+  assert.match(failed.stderr,/Retry: node -- .steercards\/cli\/grok-bot.mjs usage report SC-1549 --exec-json .* --all-turns --workspace 44 --work 'QA pass'/);
+  assert.ok(failed.stderr.includes(JSON.parse(failed.stdout).jsonOut));
+  assert.doesNotMatch(failed.stdout+failed.stderr,/PRIVATE/);
+  await assert.rejects(readFile(marker),{code:'ENOENT'});
+  env.NO_THREAD = '1';
+  assert.doesNotMatch(invoke(...args,'PRIVATE').stderr,/Warning/);
+  assert.equal((await calls()).length,9);
+  delete env.FAIL_TURN;
+  await writeFile(env.STEERCARDS_CODEX_BIN,`#!/usr/bin/env node
+    const fs = require('node:fs');
+    fs.writeSync(1,fs.readFileSync('exec'));
+    process.kill(process.ppid,'SIGTERM');
+    setTimeout(()=>process.exit(88),2000);
+  `);
+  assert.equal(invoke(...args,'--','PRIVATE').status,143);
+  assert.equal((await calls()).length,12);
+});
+
+test('completion notices follow confirmed CLI and Code Mode writes without changing JSON', async t => {
+  const {root, env, cli, marker, invoke} = await project(t);
+  env.STEERCARDS_AGENT_KEY = 'fixture';
+  env.STEERCARDS_AGENT_PROFILE_ID = '';
+  env.STEERCARDS_MCP_URL = 'https://fixture.invalid/mcp';
+  const runtime = new URL('../dist/pinned-runtime.mjs',import.meta.url).href;
+  const tools = ['clear_agent_status','submit_card','finish_agent_run'];
+  for (const client of ['grok-bot','codex']) await writeFile(join(cli,client+'.mjs'),`
+    globalThis.fetch = async (_,init) => {
+      if (init.method !== 'POST') return new Response(null,{status:405});
+      const rpc = JSON.parse(init.body);
+      if (rpc.id === undefined) return new Response(null,{status:202});
+      const result = rpc.method === 'initialize'
+        ? {protocolVersion:'2025-11-25',capabilities:{tools:{}},serverInfo:{name:'fixture',version:'1'}}
+        : rpc.method === 'tools/list'
+          ? {tools:${JSON.stringify(tools)}.map(name=>({name,inputSchema:{type:'object'}}))}
+          : {content:[],structuredContent:{ok:rpc.params.arguments.cardId!==999,data:{}}};
+      return Response.json({jsonrpc:'2.0',id:rpc.id,result});
+    };
+    await import('${runtime}');
+  `);
+  const call = (tool:string,cardId=101) => ['call',tool,'--json',JSON.stringify({cardId})];
+  for (const tool of tools) {
+    const result = invoke(...call(tool));
+    assert.equal(result.status,0);
+    const out = JSON.parse(result.stdout); assert.ok((out.structuredContent ?? out).ok);
+    assert.match(result.stderr,/Notice: No Codex usage report recorded for card 101 .*grok-bot.mjs usage report 101/);
+  }
+  assert.doesNotMatch(invoke(...call(tools[0],999)).stderr,/Notice/);
+  const codex = spawnSync(process.execPath,[join(cli,'codex.mjs'),...call(tools[1])],{cwd:root,env,encoding:'utf8'});
+  assert.equal(codex.status,0);
+  assert.doesNotMatch(codex.stderr,/Notice/);
+  await mkdir(join(root,'.steercards','usage','reported'),{recursive:true});
+  await writeFile(marker,'{}');
+  assert.doesNotMatch(invoke(...call(tools[0])).stderr,/Notice/);
+  await utimes(marker,0,0);
+  assert.match(invoke(...call(tools[0])).stderr,/Notice/);
+  const input = tools.map((name,i)=>`call('${name}',{cardId:${101+i}});`).join('\n')+'return true;';
+  const batch = spawnSync(process.execPath,[join(cli,'grok-bot.mjs'),'code','--board','5','--write'],{cwd:root,env,input,encoding:'utf8'});
+  assert.equal(batch.status,0);
+  assert.equal(JSON.parse(batch.stdout).writes.length,3);
+  for (const id of [101,102,103]) assert.ok(batch.stderr.includes('card '+id+' recently'));
+});
+
+test('standalone codex-usage.mjs report records the completion marker and accepts --workspace', async t => {
+  const {invoke, run, root, env, marker} = await project(t);
+  const script = fileURLToPath(new URL('../skills/steercards/scripts/codex-usage.mjs', import.meta.url));
+  const standalone = (...args: string[]) => spawnSync(process.execPath, ['--', script, 'report', ...args], {cwd:root, env, encoding:'utf8', timeout:15000});
+  const dry = standalone('101', '--exec-json', 'exec', '--dry-run', '--client', 'grok-bot');
+  assert.equal(dry.status, 0);
+  await assert.rejects(readFile(marker), {code:'ENOENT'});
+  const live = standalone('SC-1549', '--workspace', '44', '--exec-json', 'exec', '--client', 'grok-bot', '--json');
+  assert.equal(live.status, 0, live.stderr);
+  assert.equal(JSON.parse(live.stdout).turns.length, 2);
+  assert.equal(JSON.parse(await readFile(marker, 'utf8')).turnCount, 2);
+  void invoke;
+  void run;
 });

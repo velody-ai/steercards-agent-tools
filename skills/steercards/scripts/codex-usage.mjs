@@ -197,12 +197,15 @@ function reportOptions(args) {
   try {
     parsed = parseArgs({args,allowPositionals:true,strict:true,tokens:true,options:{
       thread:string,'exec-json':string,turn:string,'all-turns':boolean,title:string,work:string,
-      profile:string,client:string,'dry-run':boolean,json:boolean,
+      profile:string,client:string,workspace:string,'dry-run':boolean,json:boolean,
     }});
   } catch { throw new ReportError('Invalid report options. Check option names and values.'); }
   const names = parsed.tokens.filter(t=>t.kind==='option').map(t=>t.name);
   if (new Set(names).size!==names.length) throw new ReportError('Specify each report option only once.');
   const {values:v,positionals:[card]} = parsed;
+  if (v.workspace!==undefined && (!/^[1-9]\d*$/.test(v.workspace) || !validId(Number(v.workspace))))
+    throw new ReportError('--workspace must be a positive safe integer.');
+  if (v['exec-json']!==undefined && v.turn===undefined) v['all-turns']=true;
   const numeric = /^\d+$/.test(card);
   if (parsed.positionals.length!==1 || !(numeric ? validId(Number(card)) : /^[A-Za-z][A-Za-z0-9]*-[1-9]\d*$/.test(card)))
     throw new ReportError('Expected a positive numeric card ID or card key such as SC-1549.');
@@ -274,7 +277,7 @@ async function reportExternal(args,sessions) {
   const {meters,completed} = await historicalTurns(sessions,threadId,options);
   const title = options.title ?? await conversationTitle(join(sessions,'..','session_index.jsonl'),threadId,'Codex');
   const launcher = resolveLauncher(options.client);
-  const cardId = typeof options.card==='number' ? options.card : invoke(launcher.path,['card',options.card])?.card?.id;
+  const cardId = typeof options.card==='number' ? options.card : invoke(launcher.path,['card',options.card,...(options.workspace ? ['--workspace',options.workspace] : [])])?.card?.id;
   if (!validId(cardId)) throw new ReportError('Card lookup returned no valid numeric ID.');
   const requests = Array.from(meters,([turnId,meter])=>{
     const snapshot = meter.snapshot([{start:0,ids:[cardId],name:options.work}]);
@@ -294,6 +297,16 @@ async function reportExternal(args,sessions) {
   });
   const ok = turns.every(turn=>!turn.error);
   const result = {ok,dryRun,cardId,threadId,client:launcher.client,turns};
+  // Record the report for the completion reminder when this is a Steercards project.
+  if (ok && !dryRun && (await stat('.steercards').catch(()=>undefined))?.isDirectory()) {
+    const dir = resolve('.steercards','usage','reported');
+    const temp = join(dir,cardId+'.'+process.pid+'.tmp');
+    try {
+      await mkdir(dir,{recursive:true,mode:0o700});
+      await writeFile(temp,JSON.stringify({timestamp:Date.now(),threadId,turnCount:turns.length}),{flag:'wx',mode:0o600});
+      await rename(temp,join(dir,cardId+'.json'));
+    } catch { console.error('[steercards] Usage reported but the local marker could not be saved.'); }
+  }
   if (options.json || dryRun) console.log(JSON.stringify(result,null,options.json ? 0 : 2));
   else for (const turn of turns) {
     const outcome = turn.error ?? (turn.applied ? 'applied' : 'no change');

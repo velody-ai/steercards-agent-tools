@@ -207,7 +207,7 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
         assert.deepEqual(first.arguments,{cardId:51,threadId:thread,turnId:turn,title:'Codex',revision:1,input:7,output:0,
           partial:false,workItems:[{name:'카드 작업',input:7,output:0,partial:false}]});
         assert.deepEqual(second.arguments,{...first.arguments,agentProfileId:override});
-        await assert.rejects(readdir(join(cwd,'.steercards','usage')),{code:'ENOENT'});
+        assert.deepEqual(await readdir(join(cwd,'.steercards','usage')),['reported']); // external reports leave a completion marker only
       }
       assert.equal(reports.length,6);
     } finally { server.close(); }

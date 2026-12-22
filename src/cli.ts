@@ -14,6 +14,7 @@ import { startServer } from './server.js';
 import { clients, clientConfig, installSkill, exportSkill, packageInfo } from './install.js';
 import { setup } from './setup.js';
 import { setupWithCode } from './setup-with-code.js';
+import { externalUsageCommand, completionNotices } from './codex-exec.js';
 import { type Change, usageChange, signalUsage } from './usage.js';
 
 const help = `Steercards agent tools ${packageInfo.version}
@@ -39,6 +40,10 @@ steercards profile clear
 steercards search QUERY [--workspace ID] [--board ID] [--limit 20]
 steercards card CARD_KEY [--workspace ID] [--board ID]
 steercards move CARD_KEY STATUS_NAME [--workspace ID] [--board ID]
+steercards usage report <CARD_KEY|CARD_ID> [--exec-json FILE] [--thread UUID] [--turn UUID | --all-turns]
+  [--work NAME] [--workspace ID] [--profile UUID] [--title TITLE] [--client CLIENT] [--dry-run] [--json]
+steercards codex-exec <CARD_KEY|CARD_ID> [--work NAME] [--workspace ID] [--profile UUID]
+  [--title TITLE] [--json-out FILE] [--client CLIENT] [--] <codex exec args...>
 steercards tools [query] [--limit 10]
 steercards describe NAME
 steercards call NAME [--json JSON | --file PATH | --stdin] [--pretty]
@@ -121,6 +126,7 @@ async function installationCode(): Promise<string> {
 let secret = process.env.STEERCARDS_AGENT_KEY;
 async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Steercards agent tools require Node.js 22 or newer. Install a supported Node.js version, then rerun setup.');
+  if (await externalUsageCommand(process.argv.slice(2))) return;
   const { values, positionals } = parseArgs({ allowPositionals: true, strict: true, options: {
     handle: { type: 'string' }, 'base-url': { type: 'string' }, 'device-name': { type: 'string' }, save: { type: 'boolean' },
     'save-env': { type: 'boolean' }, runner: { type: 'string' }, 'new-session': { type: 'boolean' }, 'session-store': { type: 'string' },
@@ -347,6 +353,7 @@ async function main() {
       const report = await runCode(program, runtime, Number(values.board), Boolean(values.write), signal,
         change=>changes.push(change),config.agentProfileId);
       await signalUsage(config.cwd, changes);
+      await completionNotices(config.cwd, changes);
       output(report);
       if (!report.ok) process.exitCode = 1;
       return;
@@ -381,7 +388,9 @@ async function main() {
     const failed = isFailure(result);
     const payload = product(result);
     if (command !== 'explore' && !failed && payload?.ok === true) {
-      await signalUsage(config.cwd, [usageChange(tool, payload.data, args, config.agentProfileId)]);
+      const changes = [usageChange(tool, payload.data, args, config.agentProfileId)];
+      await signalUsage(config.cwd, changes);
+      await completionNotices(config.cwd, changes);
     }
     output(command === 'explore' || (command === 'call' && values.pretty) ? result : payload);
     if (failed) process.exitCode = 1;
