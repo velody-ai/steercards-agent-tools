@@ -63,7 +63,7 @@ Use the filename without `.mjs`, for example `--client grok-bot`. Both `codex-ap
 
 ## Accounting and recovery
 
-Successful project CLI reports (including automatic reports) save a timestamp, thread ID and turn count in `.steercards/usage/reported/<cardId>.json`. Without a marker newer than six hours, non-Codex launchers print a reminder to stderr after `clear_agent_status`, `submit_card` or `finish_agent_run`, including in Code Mode. The write stands. Ignore the notice if you did not run Codex. Dry runs and standalone script reports leave markers unchanged.
+Successful project CLI reports (including automatic reports) save a timestamp, thread ID and turn count in `.steercards/usage/reported/<cardId>.json`. Without a marker newer than six hours, non-Codex launchers print a reminder to stderr after `clear_agent_status`, `submit_card` or `finish_agent_run`, including in Code Mode. The write stands. Ignore the notice if you did not run Codex. Successful standalone `scripts/codex-usage.mjs report` runs record the same marker. Dry runs do not.
 
 Each turn sends one cumulative `report_codex_card_usage` snapshot. Each distinct response ID advances the revision once. Missing IDs advance the revision with unknown counts. Missing dimensions remain null until observed, confirmed zeros stay zero and incomplete totals carry `partial: true`. If there are no usage records, check the thread, turn and Codex home. Retry after an incomplete final line has been written.
 

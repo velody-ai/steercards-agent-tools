@@ -40,8 +40,7 @@ async function report(cwd: string, args: string[], automatic = false) {
       ? ['--client', client] : [];
     return new Promise<number>(resolveExit => {
       const child = spawn(process.execPath, ['--', script, 'report', ...inferred, ...args], {
-        cwd, env: { ...process.env, STEERCARDS_USAGE_MARKER: '1' },
-        stdio: ['ignore', automatic ? 2 : 'inherit', 'inherit'],
+        cwd, stdio: ['ignore', automatic ? 2 : 'inherit', 'inherit'],
       });
       child.once('error', () => resolveExit(1));
       child.once('close', code => resolveExit(code ?? 1));

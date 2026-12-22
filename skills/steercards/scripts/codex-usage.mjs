@@ -297,8 +297,8 @@ async function reportExternal(args,sessions) {
   });
   const ok = turns.every(turn=>!turn.error);
   const result = {ok,dryRun,cardId,threadId,client:launcher.client,turns};
-  // Only project CLI reports opt into completion reminders.
-  if (ok && !dryRun && process.env.STEERCARDS_USAGE_MARKER==='1') {
+  // Record the report for the completion reminder when this is a Steercards project.
+  if (ok && !dryRun && (await stat('.steercards').catch(()=>undefined))?.isDirectory()) {
     const dir = resolve('.steercards','usage','reported');
     const temp = join(dir,cardId+'.'+process.pid+'.tmp');
     try {

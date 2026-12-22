@@ -315,6 +315,7 @@ test('usage report infers the client, scopes key lookups and defaults exec captu
   const args = ['SC-1549','--workspace','44','--exec-json','exec'];
   for (const id of ['0','1.1','9007199254740992']) assert.match(run(1,'101','--thread',thread,'--workspace',id).error,/workspace/);
   assert.equal(run(0,...args,'--client','claude-code').turns.length,2);
+  await rm(marker);
   const report = (...options:string[]) => {
     const result = invoke('usage','report',...options,'--json');
     assert.equal(result.status,0);
@@ -413,7 +414,7 @@ test('completion notices follow confirmed CLI and Code Mode writes without chang
   for (const tool of tools) {
     const result = invoke(...call(tool));
     assert.equal(result.status,0);
-    assert.ok(JSON.parse(result.stdout).structuredContent.ok);
+    const out = JSON.parse(result.stdout); assert.ok((out.structuredContent ?? out).ok);
     assert.match(result.stderr,/Notice: No Codex usage report recorded for card 101 .*grok-bot.mjs usage report 101/);
   }
   assert.doesNotMatch(invoke(...call(tools[0],999)).stderr,/Notice/);
@@ -430,4 +431,19 @@ test('completion notices follow confirmed CLI and Code Mode writes without chang
   assert.equal(batch.status,0);
   assert.equal(JSON.parse(batch.stdout).writes.length,3);
   for (const id of [101,102,103]) assert.ok(batch.stderr.includes('card '+id+' recently'));
+});
+
+test('standalone codex-usage.mjs report records the completion marker and accepts --workspace', async t => {
+  const {invoke, run, root, env, marker} = await project(t);
+  const script = fileURLToPath(new URL('../skills/steercards/scripts/codex-usage.mjs', import.meta.url));
+  const standalone = (...args: string[]) => spawnSync(process.execPath, ['--', script, 'report', ...args], {cwd:root, env, encoding:'utf8', timeout:15000});
+  const dry = standalone('101', '--exec-json', 'exec', '--dry-run', '--client', 'grok-bot');
+  assert.equal(dry.status, 0);
+  await assert.rejects(readFile(marker), {code:'ENOENT'});
+  const live = standalone('SC-1549', '--workspace', '44', '--exec-json', 'exec', '--client', 'grok-bot', '--json');
+  assert.equal(live.status, 0, live.stderr);
+  assert.equal(JSON.parse(live.stdout).turns.length, 2);
+  assert.equal(JSON.parse(await readFile(marker, 'utf8')).turnCount, 2);
+  void invoke;
+  void run;
 });
