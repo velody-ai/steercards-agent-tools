@@ -103,13 +103,7 @@ The project launcher selects its saved file key and endpoint before inherited sh
 
 The project Codex launcher starts tracking on an explicit bind, workflow status change or work badge update. It reads local Codex usage records for the current thread and shares the conversation title, thread and turn IDs, work names and input/output totals with the cards' workspace. Each response counts once. A batch changing several cards together splits shared counts evenly with an explicit label. For separate attribution, bind each card before working on it. Updates are requested on progress and completion as well as once a minute while totals change. Use one workspace and profile per turn.
 
-For a separate Codex run, capture `codex exec --json` output privately and report from the project with the original local sessions. This example uses Claude Code.
-
-```sh
-node -- .claude/skills/steercards/scripts/codex-usage.mjs report SC-1549 --exec-json codex-output.jsonl --work QA --json
-```
-
-Use `--turn UUID` on a resumed thread or `--all-turns` when every turn belongs to the same card. Skip turns already tracked interactively. See [external Codex usage](skills/steercards/references/codex-usage.md) for numeric ID previews, launcher selection and safe retries.
+For a dedicated external Codex thread, run `node -- .steercards/cli/claude-code.mjs codex-exec SC-1549 --workspace 44 --work QA -- "Run tests"`. The launcher captures JSONL privately and reports usage automatically. For an existing capture or retry, use `usage report SC-1549 --workspace 44 --exec-json FILE --work QA --json` with the same launcher. This defaults to all turns. Use `--turn UUID` on mixed threads. Skip turns already tracked interactively. See [external Codex usage](skills/steercards/references/codex-usage.md) for numeric ID previews, launcher selection and safe retries.
 
 Use the ordinary CLI for individual reads and writes. Starting with 0.5.0, use `code --board ID` for repeated or dependent operations on one board. Add `--write` for mutations. One program reuses one connection and returns the data you select. See the [Code Mode guide](skills/steercards/references/code-mode.md).
 

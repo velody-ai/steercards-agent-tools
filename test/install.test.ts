@@ -148,3 +148,13 @@ test('only Grok Bot receives the dedicated Steercards guide', async t => {
     assert.equal((await installSkill(options)).status, 'unchanged');
   }
 });
+
+test('external usage guide covers the wrapper and required pre-completion check', async () => {
+  const guide = await readFile(new URL('../skills/grok-bot/steercards/SKILL.md',import.meta.url),'utf8');
+  assert.match(guide,/5\. .*Check Codex usage.*\n6\. .*clear_agent_status/);
+  assert.match(guide,/grok-bot\.mjs codex-exec/);
+  assert.match(guide,/grok-bot\.mjs usage report CARD_KEY --workspace ID/);
+  const reference = await readFile(new URL('../skills/steercards/references/codex-usage.md',import.meta.url),'utf8');
+  for (const term of ['codex-exec','usage report','--workspace','--exec-json` defaults to `--all-turns','six hours','stderr'])
+    assert.ok(reference.includes(term),term);
+});

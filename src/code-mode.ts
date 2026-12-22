@@ -5,7 +5,7 @@ import type { Runtime } from './runtime.js';
 
 // Each of these server tools resolves or checks its target against boardId.
 const reads = new Set(['get_board', 'get_card', 'get_card_context', 'list_comments', 'list_archived_cards']);
-const writes = new Set(['move_card', 'start_card', 'submit_card', 'set_card_task', 'create_card', 'update_card', 'add_comment', 'set_card_property_value', 'archive_card', 'restore_card', 'set_agent_status', 'clear_agent_status']);
+const writes = new Set(['move_card', 'start_card', 'submit_card', 'set_card_task', 'create_card', 'update_card', 'add_comment', 'set_card_property_value', 'archive_card', 'restore_card', 'set_agent_status', 'clear_agent_status', 'finish_agent_run']);
 type WriteReceipt = { tool: string; cardId?: number; outcome: 'confirmed' | 'unconfirmed' };
 
 export async function runCode(source: string, runtime: Pick<Runtime, 'callTool'>, boardId: number, allowWrite: boolean, signal: AbortSignal, onWrite?: (change:Change)=>void, defaultProfileId?:string) {

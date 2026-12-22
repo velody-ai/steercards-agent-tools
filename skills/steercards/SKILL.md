@@ -31,7 +31,7 @@ When asked to **split, break down or decompose** a card (or a failed run suggest
 
 The Codex project CLI automatically starts or switches tracking after a confirmed status transition or work badge update. It requests a refresh on progress, comments, checklist edits, handoff and completion. For writes outside the CLI, bind first and run `node .agents/skills/steercards/scripts/codex-usage.mjs flush` after the change. Report tracking failures and continue the requested work.
 
-**External Codex runs.** If you launched `codex exec --json` for a card, use the installed skill's `scripts/codex-usage.mjs report CARD_ID --exec-json FILE --json` after it finishes. Skip turns already tracked interactively. See [Codex usage](references/codex-usage.md) for turn selection and retries.
+**External Codex runs.** Use the project launcher’s `codex-exec CARD_KEY --workspace ID --work NAME -- "Run tests"` for a dedicated thread. For a separate capture or retry, use `usage report CARD_KEY --workspace ID --exec-json FILE --work NAME --json` before clearing status. This includes all turns by default. Skip turns already tracked interactively. See [Codex usage](references/codex-usage.md) for turn selection and retries.
 
 Use ordinary CLI commands by default. For repeated or dependent operations on one board, use [Code Mode](references/code-mode.md). Add `--write` when the requested sequence includes changes.
 
