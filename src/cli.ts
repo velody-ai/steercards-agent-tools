@@ -7,7 +7,7 @@ import { liveCommand } from './live-command.js';
 import { loadConfig } from './config.js';
 import { diagnose, profileStatus, updateProjectProfile, validateSelector } from './profiles.js';
 import { Runtime } from './runtime.js';
-import { readCards } from './card-commands.js';
+import { moveCard, product, readCards } from './card-commands.js';
 import { projectUpdateNotice, checkForUpdate, legacyLauncherNotice } from './update-notice.js';
 import { pinnedRuntime } from './package.js';
 import { startServer } from './server.js';
@@ -38,9 +38,10 @@ steercards profile set <uuid|handle|@handle> [--workspace ID]
 steercards profile clear
 steercards search QUERY [--workspace ID] [--board ID] [--limit 20]
 steercards card CARD_KEY [--workspace ID] [--board ID]
+steercards move CARD_KEY STATUS_NAME [--workspace ID] [--board ID]
 steercards tools [query] [--limit 10]
 steercards describe NAME
-steercards call NAME [--json JSON | --file PATH | --stdin]
+steercards call NAME [--json JSON | --file PATH | --stdin] [--pretty]
 steercards code --board ID [--write] < program.js
   Use call(name, args) for repeated board operations. Return a JSON value.
 steercards explore --workspace ID COMMAND [--board ID] [--status VALUE ...]
@@ -72,7 +73,8 @@ Code setup emits safe progress JSONL to stderr and one final JSON report to stdo
 confirmation-required exits 0 with ok:false; wait for the user's key choice.
 --local uses this installation's absolute Node/CLI paths (works before npm release).
 Shell-less desktop chat cannot execute project CLI commands.
-Full tool responses are JSON; tool/product errors exit nonzero. Writes are never retried.
+JSON output is compact. Use --pretty for two-space indentation and the full call envelope.
+Tool/product errors exit nonzero. Only move retries an explicit rejection of the brief field.
 explore forwards one quoted read-only virtual command to explore_cards, not a shell.
 Use search_cards for simple title/body finding; explore for expressions and line evidence.
 Start at a known board/path; ls only when its location is unknown. Stop when snippets suffice.
@@ -83,10 +85,6 @@ Continue only as needed, with the same command/all options and exact --cursor.
 Disclose incomplete coverage when stopping before complete is true.
 `;
 
-function output(value: unknown, redact?: string) {
-  const replacer = redact ? (_key: string, item: unknown) => typeof item === 'string' ? item.replaceAll(redact, '[REDACTED]') : item : undefined;
-  process.stdout.write(JSON.stringify(value, replacer, 2) + '\n');
-}
 function isFailure(result: unknown): boolean {
   if (!result || typeof result !== 'object') return false;
   const r = result as Record<string, unknown>;
@@ -128,7 +126,7 @@ async function main() {
     'save-env': { type: 'boolean' }, runner: { type: 'string' }, 'new-session': { type: 'boolean' }, 'session-store': { type: 'string' },
     once: { type: 'boolean' }, exec: { type: 'string' }, 'after-seq': { type: 'string' }, 'until-replay-done': { type: 'boolean' },
     'project-file': { type: 'boolean' }, cwd: { type: 'string' }, 'env-file': { type: 'string' }, url: { type: 'string' }, mode: { type: 'string' },
-    write: { type: 'boolean' }, json: { type: 'string' }, file: { type: 'string' }, stdin: { type: 'boolean' },
+    pretty: { type: 'boolean' }, write: { type: 'boolean' }, json: { type: 'string' }, file: { type: 'string' }, stdin: { type: 'boolean' },
     client: { type: 'string' }, global: { type: 'boolean' }, output: { type: 'string' }, skill: { type: 'string' },
     limit: { type: 'string' }, connect: { type: 'boolean' }, local: { type: 'boolean' },
     'agent-profile': { type: 'string' }, workspace: { type: 'string' }, cursor: { type: 'string' }, 'max-chars': { type: 'string' },
@@ -139,6 +137,11 @@ async function main() {
     'keep-agent-key': { type: 'boolean' }, 'confirm-existing-key': { type: 'boolean' },
     help: { type: 'boolean', short: 'h' }, version: { type: 'boolean', short: 'v' },
   } });
+  function output(value: unknown) {
+    const redact = secret;
+    const replacer = redact ? (_key: string, item: unknown) => typeof item === 'string' ? item.replaceAll(redact, '[REDACTED]') : item : undefined;
+    process.stdout.write(JSON.stringify(value, replacer, values.pretty ? 2 : undefined) + '\n');
+  }
   if (values.version) { process.stdout.write(packageInfo.version + '\n'); return; }
   if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
   const [command, name, ...extra] = positionals;
@@ -175,25 +178,25 @@ async function main() {
     throw new Error('--workspace must be a positive safe integer.');
   }
   const workspaceId = values.workspace ? Number(values.workspace) : undefined;
-  if (extra.length && !(setting && extra.length === 1)) throw new Error('Unexpected extra arguments. Use --help.');
+  if (extra.length && !((setting || command === 'move') && extra.length === 1)) throw new Error('Unexpected extra arguments. Use --help.');
   if (values.skill !== undefined && command !== 'skill') throw new Error('--skill is only supported by skill install or skill export.');
   if (values.write && command !== 'code') throw new Error('--write is only supported by code.');
   if (command === 'code') {
     if (name || !values.board || !/^[1-9]\d*$/.test(values.board) || !Number.isSafeInteger(Number(values.board))) throw new Error('Usage: steercards code --board ID [--write] < program.js');
     for (const key of Object.keys(values)) {
-      if (!['board', 'write', 'project-file', 'cwd', 'env-file', 'url'].includes(key)) throw new Error('--' + key + ' is unsupported for code.');
+      if (!['pretty', 'board', 'write', 'project-file', 'cwd', 'env-file', 'url'].includes(key)) throw new Error('--' + key + ' is unsupported for code.');
     }
   }
-  const readCommand = command === 'card' || command === 'search';
-  if (readCommand) {
+  const cardCommand = command === 'move' || command === 'card' || command === 'search';
+  if (cardCommand) {
     if (!name?.trim()) throw new Error(command + ' requires a card key or search text.');
     for (const key of Object.keys(values)) {
-      if (!['project-file', 'cwd', 'env-file', 'url', 'workspace', 'board', ...(command === 'search' ? ['limit'] : [])].includes(key)) throw new Error('--' + key + ' is unsupported for ' + command + '. Use explore for board-scoped or paginated searches.');
+      if (!['pretty', 'project-file', 'cwd', 'env-file', 'url', 'workspace', 'board', ...(command === 'search' ? ['limit'] : [])].includes(key)) throw new Error('--' + key + ' is unsupported for ' + command + '. Use explore for board-scoped or paginated searches.');
     }
     if (values.board !== undefined && (!/^[1-9]\d*$/.test(values.board) || !Number.isSafeInteger(Number(values.board)))) throw new Error('--board must be a positive safe integer.');
     if (values.workspace !== undefined && (!/^[1-9]\d*$/.test(values.workspace) || !Number.isSafeInteger(Number(values.workspace)))) throw new Error('--workspace must be a positive safe integer.');
   }
-  if (command !== 'explore' && command !== 'code' && !readCommand && [profileWorkspace ? undefined : values.workspace, values.cursor, values['max-chars'], values.board, values.status, values.archived, values['include-relations']].some(value => value !== undefined)) {
+  if (command !== 'explore' && command !== 'code' && !cardCommand && [profileWorkspace ? undefined : values.workspace, values.cursor, values['max-chars'], values.board, values.status, values.archived, values['include-relations']].some(value => value !== undefined)) {
     throw new Error('--workspace, --cursor, --max-chars, --board, --status, --archived and --include-relations are only supported by explore.');
   }
   if (pinnedRuntime && ['setup', 'config', 'skill'].includes(command)) throw new Error('Use the exact-version npm installer to configure or update this project.');
@@ -243,7 +246,7 @@ async function main() {
   if (values['dry-run'] || values.npx) throw new Error('--dry-run and --npx are only supported by setup.');
   if (command === 'profile') {
     for (const key of Object.keys(values)) {
-      if (!['project-file', 'cwd', 'env-file', 'url', 'workspace'].includes(key)) throw new Error(`--${key} is unsupported for profile.`);
+      if (!['pretty', 'project-file', 'cwd', 'env-file', 'url', 'workspace'].includes(key)) throw new Error(`--${key} is unsupported for profile.`);
     }
     if (name === 'show') { output({ ok: true, profile: profileStatus(await loadConfig(options)) }); return; }
     if (!(setting && extra[0]) && name !== 'clear') throw new Error('Use profile show, profile set <uuid|handle|@handle> or profile clear.');
@@ -265,7 +268,7 @@ async function main() {
     }
     throw new Error('Use skill install or skill export.');
   }
-  if (!['code', 'search', 'card', 'serve', 'tools', 'describe', 'call', 'explore', 'doctor'].includes(command)) throw new Error('Unknown command. Use --help.');
+  if (!['code', 'search', 'card', 'move', 'serve', 'tools', 'describe', 'call', 'explore', 'doctor'].includes(command)) throw new Error('Unknown command. Use --help.');
   if (['serve', 'doctor'].includes(command) && name) throw new Error('Unexpected positional argument.');
   if (['describe', 'call'].includes(command) && !name) throw new Error(`${command} requires a tool name.`);
   if (values.mode && !['compact', 'full'].includes(values.mode)) throw new Error('Mode must be compact or full.');
@@ -361,20 +364,27 @@ async function main() {
     if (command === 'describe') { output(await runtime.describeTool(name)); return; }
     if (command === 'doctor') {
       const report = await diagnose(runtime, config);
-      output({ ok: report.connected, ...report }, config.agentKey);
+      output({ ok: report.connected, ...report });
       if (!report.connected) process.exitCode = 1;
       return;
     }
-    const result = await runtime.callTool(command === 'explore' ? 'explore_cards' : name, args);
-    if (command === 'call' && !isFailure(result)) {
-      let product = result.structuredContent;
-      if (!product && result.content[0]?.type==='text') {
-        try { product = JSON.parse(result.content[0].text); } catch { /* No confirmed product result. */ }
-      }
-      if (product?.ok===true) await signalUsage(config.cwd,[usageChange(name!,product.data,args,config.agentProfileId)]);
+    let tool = command === 'explore' ? 'explore_cards' : name;
+    let result;
+    if (command === 'move') {
+      tool = 'move_card';
+      const move = await moveCard(runtime, name, extra[0] ?? '', workspaceId, values.board ? Number(values.board) : undefined);
+      result = move.result;
+      args = move.args;
+    } else {
+      result = await runtime.callTool(tool, args);
     }
-    output(result);
-    if (isFailure(result)) process.exitCode = 1;
+    const failed = isFailure(result);
+    const payload = product(result);
+    if (command !== 'explore' && !failed && payload?.ok === true) {
+      await signalUsage(config.cwd, [usageChange(tool, payload.data, args, config.agentProfileId)]);
+    }
+    output(command === 'explore' || (command === 'call' && values.pretty) ? result : payload);
+    if (failed) process.exitCode = 1;
   } finally { await runtime.close(); }
 }
 main().catch(error => {

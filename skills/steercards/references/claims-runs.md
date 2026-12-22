@@ -4,6 +4,8 @@ Use these capabilities when the task calls for tracked execution or multiple age
 
 For every actual card-work attempt, follow [Keep card work visible](../SKILL.md#keep-card-work-visible): set the visible badge to `working` before work, refresh every 5 minutes, reflect input waits/errors and clear before finishing or handing off. Claims and runs are optional coordination contracts; they do not replace the badge.
 
+For every `set_agent_status` call, including refreshes, use the active bot profile. Set `STEERCARDS_AGENT_PROFILE_ID` in the project `.env` or environment, or pass its UUID as `agentProfileId`. This makes the working badge show the bot profile instead of the generic Agent key name.
+
 ## Claims and fences
 
 Describe `get_card_claim` / `acquire_card_claim`. Claim writes require a currently bound active profile and `run.write` scope. Acquire with a fresh UUID `requestId`, fresh UUID `runId` and `leaseSeconds` (30–3600). Acquisition chooses one concurrent winner and creates its run atomically. Do not also start that same run with `start_agent_run`.

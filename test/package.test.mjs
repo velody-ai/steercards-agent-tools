@@ -473,7 +473,7 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
         // installed JS entry for --json on Windows, and real shims for file/stdin.
         const direct = process.platform === 'win32' && inputOptions[0] === '--json';
         const prefix = direct ? ['--', join(installedRoot, 'dist', 'cli.js')] : [];
-        assert.deepEqual(json(await run(direct ? process.execPath : bin, [...prefix, 'call', 'archive_cards', ...inputOptions, ...options], { cwd: consumer, input })), envelope(partial));
+        assert.deepEqual(json(await run(direct ? process.execPath : bin, [...prefix, 'call', 'archive_cards', ...inputOptions, ...options], { cwd: consumer, input })), partial);
         assert.deepEqual(calls.at(-1), args, 'CLI must preserve item order, duplicates, identity and each fence');
         assert.equal(calls.length, before + 1);
       }
@@ -481,7 +481,7 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
       const invalid = { ...args, cards: Array.from({ length: 101 }, () => ({ cardId: 42 })) };
       const denied = await run(bin, ['call', 'archive_cards', '--stdin', ...options], { cwd: consumer, input: JSON.stringify(invalid) });
       assert.equal(denied.status, 1);
-      assert.deepEqual(JSON.parse(denied.stdout), envelope(rejected));
+      assert.deepEqual(JSON.parse(denied.stdout), rejected);
       assert.deepEqual(calls.at(-1), invalid, 'server remains authoritative for validation');
       for (responseMode of ['lost', 'http-error']) {
         const before = calls.length;

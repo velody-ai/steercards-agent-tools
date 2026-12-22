@@ -74,3 +74,28 @@ test('preserves incomplete reads, execution limits and isolation', async () => {
   assert.equal(failedOutput.ok, false);
   assert.deepEqual(failedOutput.writes, [{ tool: 'create_card', outcome: 'confirmed' }]);
 });
+
+const cardWrites = ['move_card', 'start_card', 'submit_card', 'set_card_task'];
+
+test('TPC-41 --write dispatches and records transitions and checklist changes in order', async () => {
+  const calls: unknown[] = [];
+  const program = cardWrites.map(tool => `call('${tool}', {cardId: 7});`).join('\n');
+  const report = await run(program + '\nreturn true;', true, async (tool, args) => {
+    calls.push([tool, args]);
+    return ok({ key: 'SC-12' });
+  });
+  assert.equal(report.ok, true);
+  assert.deepEqual(calls, cardWrites.map(tool => [tool, { cardId: 7, boardId: 186 }]));
+  assert.deepEqual(report.writes, cardWrites.map(tool => ({ tool, cardId: 7, outcome: 'confirmed' })));
+});
+
+test('TPC-42 each new write requires --write before dispatch', async () => {
+  let calls = 0;
+  for (const tool of cardWrites) {
+    const report = await run(`call('${tool}')`, false, async () => { calls++; return ok({}); });
+    assert.equal(report.ok, false);
+    assert.equal(report.error, 'Writing requires --write.');
+    assert.deepEqual(report.writes, []);
+  }
+  assert.equal(calls, 0);
+});
