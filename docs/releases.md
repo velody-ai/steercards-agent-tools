@@ -2,6 +2,10 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.22.1 SDK 가이드 영문판 (SC-1671)
+
+- [SDK 사용 안내](sdk.md)를 영어로 작성했습니다.
+
 ## 0.22.0 TypeScript SDK (SC-1671)
 
 - 패키지 루트와 `@steercards/agent-tools/sdk`에서 타입이 지정된 클라이언트와 `SteercardsError`를 제공합니다.
