@@ -2,6 +2,11 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.22.0 TypeScript SDK (SC-1671)
+
+- 패키지 루트와 `@steercards/agent-tools/sdk`에서 타입이 지정된 클라이언트와 `SteercardsError`를 제공합니다.
+- [SDK 사용 안내](sdk.md)에 인증, 카드 작업 예제와 메서드별 MCP 도구 이름을 정리했습니다.
+
 ## 0.18.0 Live Link 실행 전 수신 확인 (SC-1633)
 
 - 담당자 지정이나 댓글 멘션을 받으면 프롬프트 실행 전에 수신 확인(receipt)을 보냅니다. 담당자 지정은 카드 화면에 “에이전트가 응답했습니다” 알림으로, 댓글 멘션은 해당 댓글에 “읽음”으로 표시됩니다.

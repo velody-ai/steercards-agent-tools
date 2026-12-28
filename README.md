@@ -2,6 +2,10 @@
 
 Access Steercards from a project shell with Node.js 22 or later. Use the Agent connection guide in Steercards to create a project installation prompt. It sets up credentials, the CLI and the matching agent skill.
 
+## TypeScript SDK
+
+Use `createSteercardsClient()` from `@steercards/agent-tools` or `@steercards/agent-tools/sdk` to work with cards, boards and agent runs. See the [SDK Guide](docs/sdk.md) for installation, TypeScript examples and the complete method reference.
+
 ## Install with an existing project key
 
 Store `STEERCARDS_AGENT_KEY` in the project environment or its gitignored `.env`. From the project directory run:

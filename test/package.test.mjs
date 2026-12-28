@@ -68,6 +68,51 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
   await writeFile(join(consumer, 'package-lock.json'), JSON.stringify({ name: consumerManifest.name, lockfileVersion: 3, packages }));
   const installed = await run(process.execPath, ['--', npmCli, 'ci', '--offline', '--ignore-scripts', '--omit=dev', '--no-audit', '--no-fund'], { cwd: consumer, timeout: 120000 });
   assert.equal(installed.status, 0, installed.stderr || `npm ci exited with signal ${installed.signal}`);
+  await t.test('packed ESM and NodeNext declarations expose both SDK entry points', async () => {
+    assert.ok(packed[0].files.some(file => file.path === 'docs/sdk.md'));
+    const imported = await run(process.execPath, ['--input-type=module', '-e', `
+      import assert from 'node:assert/strict';
+      import * as root from '@steercards/agent-tools';
+      import * as sdk from '@steercards/agent-tools/sdk';
+      for (const name of ['Runtime', 'loadConfig', 'createServer', 'startServer', 'getGuide', 'setup', 'refreshManagedSetup']) {
+        assert.equal(typeof root[name], 'function', name);
+      }
+      for (const name of ['createSteercardsClient', 'SteercardsClient', 'SteercardsError']) {
+        assert.equal(typeof sdk[name], 'function', name);
+        assert.equal(root[name], sdk[name]);
+      }
+      await sdk.createSteercardsClient().close();
+    `], { cwd: consumer });
+    assert.equal(imported.status, 0, imported.stderr);
+    await writeFile(join(consumer, 'example.mts'), `
+      import {createSteercardsClient, type Card, type Config, type ToolInputs} from '@steercards/agent-tools';
+      import {SteercardsClient, SteercardsError, type ToolResults} from '@steercards/agent-tools/sdk';
+      await using client = createSteercardsClient();
+      const sdk: SteercardsClient = client;
+      const args: ToolInputs['create_card'] = {boardId: 2, title: 'Test'};
+      const card: Card = (await sdk.cards.create(args)).card;
+      const result: ToolResults['get_card'] = await client.cards.get({cardId: card.id});
+      const key: string = result.card.key;
+      const revision: number = (await client.cards.setTask({card:key, taskIndex:0, checked:true})).contentRevision;
+      const id: number = (await sdk.comments.add({card:key, body:'hello', brief:true})).commentId;
+      await client.workspaces.list();
+      // @ts-expect-error boardId is required
+      await client.cards.create({title:'Oops'});
+      // @ts-expect-error reads have no actorName
+      await client.cards.get({card:key, actorName:'test'});
+      // @ts-expect-error exclusive task selectors
+      await client.cards.setTask({card:key, taskIndex:0, taskText:'Hi', checked:false});
+      // @ts-expect-error unknown status
+      await client.agentStatus.set({card:key, status:'busy'});
+      // @ts-expect-error numeric IDs
+      await client.boards.get({boardId:'2'});
+    `);
+    const checked = await run(process.execPath, [join(root, 'node_modules/typescript/bin/tsc'),
+      '--noEmit', '--strict', '--module', 'NodeNext', '--moduleResolution', 'NodeNext',
+      '--target', 'ES2022', '--typeRoots', join(root, 'node_modules/@types'), 'example.mts'], { cwd: consumer });
+    assert.equal(checked.status, 0, checked.stdout + checked.stderr);
+  });
+
 
   const key = 'synthetic-package-key';
   const defaultFile = `STEERCARDS_AGENT_KEY=${key}\nSTEERCARDS_MCP_URL=https://default.example/api/mcp\n`;
