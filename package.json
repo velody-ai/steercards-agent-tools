@@ -1,6 +1,6 @@
 {
   "name": "@steercards/agent-tools",
-  "version": "0.21.0",
+  "version": "0.22.0",
   "description": "Progressive MCP discovery, CLI and agent skills for Steercards",
   "type": "module",
   "license": "MIT",
@@ -14,6 +14,10 @@
     ".": {
       "types": "./dist/index.d.ts",
       "import": "./dist/index.js"
+    },
+    "./sdk": {
+      "types": "./dist/sdk/index.d.ts",
+      "import": "./dist/sdk/index.js"
     }
   },
   "files": [
@@ -23,7 +27,8 @@
     "LICENSE",
     "CONTRIBUTING.md",
     "SECURITY.md",
-    "docs/releases.md"
+    "docs/releases.md",
+    "docs/sdk.md"
   ],
   "scripts": {
     "build": "tsc && node scripts/build-runtime.mjs",
