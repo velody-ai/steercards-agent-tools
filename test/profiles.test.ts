@@ -4,7 +4,7 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { test, type TestContext } from 'node:test';
 import { loadConfig } from '../src/config.js';
-import { diagnose, profileStatus, updateProjectProfile } from '../src/profiles.js';
+import { diagnose, profileStatus, temporaryProfile, updateProjectProfile } from '../src/profiles.js';
 import { Runtime } from '../src/runtime.js';
 import { setupWithCode } from '../src/setup-with-code.js';
 import { usageChange } from '../src/usage.js';
@@ -14,10 +14,12 @@ const other = '550e8400-e29b-41d4-a716-446655440001';
 const key = 'sc_agent_' + 'A'.repeat(43);
 const builder = { id, handle: 'builder', displayName: 'Builder', deactivatedAt: null as number | null };
 
+const child = { ...builder, id: other, handle: 'kanban', displayName: 'Kanban', isTemporary: true };
+
 async function fixture(t: TestContext) {
   const cwd = await mkdtemp(join(tmpdir(), 'steercards-profile-'));
   const calls: { name: string; header?: string; args: unknown }[] = [];
-  const state = { profiles: [builder], workspaces: [{ id: 42 }], denied: false };
+  const state = { profiles: [builder], temporary: [child], workspaces: [{ id: 42 }], denied: false };
   t.after(() => rm(cwd, { recursive: true, force: true }));
   t.mock.method(globalThis, 'fetch', async (input: string, init: RequestInit) => {
     const req = new Request(input, init);
@@ -29,12 +31,16 @@ async function fixture(t: TestContext) {
     if (rpc.method === 'initialize') {
       result = { protocolVersion: rpc.params.protocolVersion, capabilities: { tools: {} }, serverInfo: { name: 'test', version: '1' } };
     } else if (rpc.method === 'tools/list') {
-      result = { tools: ['list_workspaces', 'list_agent_profiles'].map(name => ({ name, inputSchema: { type: 'object' } })) };
+      result = { tools: ['list_workspaces', 'list_agent_profiles', 'create_temporary_agent_profile', 'list_temporary_agent_profiles', 'end_temporary_agent_profile'].map(name => ({ name, inputSchema: { type: 'object' } })) };
     } else {
       const header = req.headers.get('x-agent-profile-id') ?? undefined;
       const name = rpc.params.name;
       calls.push({ name, header, args: rpc.params.arguments });
-      const data = name === 'list_agent_profiles' ? { profiles: state.profiles } : { workspaces: state.workspaces };
+      const data = name === 'list_agent_profiles' ? { profiles: state.profiles }
+        : name === 'list_temporary_agent_profiles' ? { profiles: state.temporary }
+        : name === 'create_temporary_agent_profile' ? { profile: child }
+        : name === 'end_temporary_agent_profile' ? { profile: { ...child, deactivatedAt: 42 } }
+        : { workspaces: state.workspaces };
       const product = header && state.denied ? { ok: false, error: { code: 'FORBIDDEN_ROLE', message: key } } : { ok: true, data };
       result = { content: [{ type: 'text', text: JSON.stringify(product) }] };
     }
@@ -145,4 +151,45 @@ test('after redemption a rejected profile leaves the saved key available for kee
 test('usage follows the configured identity unless a call overrides it', () => {
   assert.equal(usageChange('update_card', {}, {}, id).agentProfileId, id);
   assert.equal(usageChange('update_card', {}, { agentProfileId: other }, id).agentProfileId, other);
+});
+
+test('temporary profiles resolve parents independently of the acting identity and never save a default', async t => {
+  const { cwd, file, original, calls, state } = await fixture(t);
+  const content = original + `STEERCARDS_AGENT_PROFILE_ID=${other}\n`;
+  await writeFile(file, content);
+  const config = await loadConfig({ cwd, env: {} });
+  assert.deepEqual(await temporaryProfile(config, { action: 'create', name: 'Kanban', parent: 'builder' }), { profile: child });
+  await temporaryProfile(config, { action: 'list', parent: id, all: true }, 42);
+  await temporaryProfile(config, { action: 'list' }, 42);
+  await temporaryProfile(config, { action: 'end', target: other }, 42);
+  assert.deepEqual(calls.map(c => [c.name, c.args]), [
+    ['list_workspaces', {}], ['list_agent_profiles', { workspaceId: 42 }],
+    ['create_temporary_agent_profile', { workspaceId: 42, name: 'Kanban', parentProfileId: id }],
+    ['list_temporary_agent_profiles', { workspaceId: 42, parentProfileId: id, includeInactive: true }],
+    ['list_temporary_agent_profiles', { workspaceId: 42 }],
+    ['end_temporary_agent_profile', { workspaceId: 42, profileId: other }],
+  ]);
+  assert.ok(calls.every(c => c.header === other));
+  state.denied = true;
+  await assert.rejects(temporaryProfile(config, { action: 'list' }, 42), error =>
+    error instanceof Error && error.message.includes('FORBIDDEN_ROLE') && !error.message.includes(key));
+  assert.equal(await readFile(file, 'utf8'), content);
+});
+
+test('temporary end fails before mutation on unsafe handle matches or ambiguous workspace', async t => {
+  const { cwd, file, original, calls, state } = await fixture(t);
+  await writeFile(file, original);
+  const config = await loadConfig({ cwd, env: {} });
+  const end = () => temporaryProfile(config, { action: 'end', target: 'kanban' });
+  state.temporary = [];
+  await assert.rejects(end(), /not found/);
+  state.temporary = [child, child];
+  await assert.rejects(end(), /Ambiguous/);
+  state.temporary = [{ ...child, isTemporary: false }];
+  await assert.rejects(end(), /not a temporary/);
+  state.temporary = [{ ...child, deactivatedAt: 1 }];
+  await assert.rejects(end(), /inactive/);
+  state.workspaces.push({ id: 43 });
+  await assert.rejects(end(), /--workspace/);
+  assert.ok(!calls.some(c => c.name === 'end_temporary_agent_profile'));
 });

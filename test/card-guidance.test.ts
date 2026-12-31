@@ -48,3 +48,18 @@ test('the short overview leads agents to compact reads and the full card workflo
   assert.match(exploration, /explore --compact/);
   assert.match(exploration, /nextCursor/);
 });
+
+test('SC-1736 guides subagents through identity, assignment and cleanup', async () => {
+  const root = new URL('../skills/steercards/', import.meta.url);
+  for (const file of ['SKILL.md', 'references/profiles.md']) {
+    const guide = await readFile(new URL(file, root), 'utf8');
+    for (const term of ['profile temp create "Kanban"', 'agentProfileId', '.env', 'profile temp end <id-or-handle>']) {
+      assert.ok(guide.includes(term), term);
+    }
+  }
+  const profiles = await readFile(new URL('references/profiles.md', root), 'utf8');
+  for (const term of ['@[profile:<id>]', 'list_profile_notifications', 'list_profile_mentions', 'exact handle',
+    'assignment notifications', '7 days', 'no per-parent count limit', 'nested temporary profiles']) {
+    assert.ok(profiles.toLowerCase().includes(term), term);
+  }
+});

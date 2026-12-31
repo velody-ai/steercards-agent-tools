@@ -22,3 +22,7 @@ Find unknown tools with `tools "query" --limit 3 --compact`. Use `describe NAME 
 - Before deciding to **split** a card, even after a failed run, read [split card](references/split-card.md). Consider keeping it whole. A direct split request is approval to create children and report back. Otherwise ask first.
 - [Cards](references/cards.md) covers properties, relations and `archive_cards`. See [files](references/files.md) for private bundles, public links and drafts, [collaboration](references/collaboration.md) for comments and handoffs.
 - [Live Link](references/live-link.md) uses `connect <handle> --once`. Reuse the project `.env` `STEERCARDS_AGENT_KEY`. Never create or replace a key for a bot. Pair only on a new machine without a key. Keep secrets out of commands, output and commits.
+
+## Temporary profiles for subagents
+
+For each spawned subagent, run `profile temp create "Kanban"` under the registered parent. Pass the returned `profile.id` as `agentProfileId` per call. Never overwrite the default in `.env`. See [profiles](references/profiles.md) for mentions, assignments and inbox polling. Finish with `profile temp end <id-or-handle>`.

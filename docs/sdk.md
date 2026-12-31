@@ -93,6 +93,20 @@ The client supplies defaults for `agentProfileId` and `actorName` only when the 
 
 With TypeScript 5.2 or later and a runtime that supports `await using`, the client closes through `Symbol.asyncDispose` when it goes out of scope. Otherwise, call `await client.close()` in a `finally` block as in the first example. The client also closes any runtime you supply. Even if you close the client multiple times, it asks the runtime to close only once.
 
+## Temporary profiles for subagents
+
+The parent creates and ends the temporary profile. Pass its ID as `agentProfileId` for each subagent call to keep the project default unchanged. Both mutations return `{ profile: TemporaryAgentProfile }`. Import the type from `@steercards/agent-tools` or `@steercards/agent-tools/sdk`.
+
+```ts
+const { profile } = await client.profiles.createTemporary({ workspaceId, parentProfileId, name: 'Kanban' });
+try {
+  await client.profiles.listNotifications({ workspaceId, profileId: profile.id, agentProfileId: profile.id });
+} finally {
+  await client.profiles.endTemporary({ workspaceId, profileId: profile.id });
+}
+const { profiles } = await client.profiles.listTemporary({ workspaceId, parentProfileId, includeInactive: true });
+```
+
 ## Types and error handling
 
 Both entry points export the same SDK and types. Index `ToolInputs` and `ToolResults` by MCP tool name. When the server declares a response as a generic object, the SDK provides types for known fields and leaves additional fields as `unknown`. The server validates UUIDs, lengths, numeric ranges, and permissions.
@@ -322,6 +336,9 @@ Each row maps a method on `client` to a server tool. The tools available to you 
 | `profiles.reassignNotification` | `reassign_profile_notification` |
 | `profiles.listMentions` | `list_profile_mentions` |
 | `profiles.markMentionsRead` | `mark_profile_mentions_read` |
+| `profiles.createTemporary` | `create_temporary_agent_profile` |
+| `profiles.listTemporary` | `list_temporary_agent_profiles` |
+| `profiles.endTemporary` | `end_temporary_agent_profile` |
 | `profiles.list` | `list_agent_profiles` |
 | `profiles.get` | `get_agent_profile` |
 | `profiles.create` | `create_agent_profile` |

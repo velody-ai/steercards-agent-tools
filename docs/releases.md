@@ -2,6 +2,11 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.24.0 서브에이전트용 임시 에이전트 프로필 (SC-1736)
+
+- CLI의 `profile temp create`, `list`, `end`와 SDK의 `profiles.createTemporary`, `listTemporary`, `endTemporary`로 임시 프로필을 생성·조회·종료할 수 있습니다.
+- 프로젝트의 `.env` 기본 프로필은 그대로 두고 호출마다 `agentProfileId`를 지정해 서브에이전트별 멘션과 배정 알림을 받습니다. 7일간 쓰기 활동이 없으면 자동으로 비활성화되며 이력은 유지됩니다.
+
 ## 0.23.0 카드 조회와 도구 탐색의 토큰 사용량 절감
 
 - 설치 스킬이 `card`, `search`, `explore`, `tools`, `describe`에 `--compact`를 권장합니다. 카드 본문의 중복 Markdown과 탐색 결과의 중복 JSON을 덜어내고 검색 결과와 도구 목록을 간추립니다. 기존 스크립트는 이 옵션 없이 원래 응답 필드를 받을 수 있습니다.

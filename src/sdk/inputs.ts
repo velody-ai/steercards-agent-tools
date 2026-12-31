@@ -388,6 +388,15 @@ export interface ToolInputs {
   };
   list_profile_mentions: Read & { workspaceId: number; profileId: string; afterId?: number; limit?: number };
   mark_profile_mentions_read: Write & { workspaceId: number; profileId: string; throughId: number };
+  create_temporary_agent_profile: Read & {
+    workspaceId: number;
+    parentProfileId?: string;
+    name: string;
+    handle?: string;
+    bio?: string;
+  };
+  list_temporary_agent_profiles: Read & { workspaceId: number; parentProfileId?: string; includeInactive?: boolean };
+  end_temporary_agent_profile: Read & { workspaceId: number; profileId: string };
   list_agent_profiles: Read & { workspaceId: number };
   get_agent_profile: Read & { workspaceId: number; profileId: string };
   create_agent_profile: Write & {
