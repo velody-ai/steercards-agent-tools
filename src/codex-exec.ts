@@ -6,7 +6,7 @@ import { tmpdir } from 'node:os';
 import { basename, dirname, resolve } from 'node:path';
 import { createInterface } from 'node:readline';
 import { clients } from './install.js';
-import type { Change } from './usage.js';
+import { isCodexLauncher, type Change } from './usage.js';
 
 function launcherClient() {
   return clients.find(client => basename(process.argv[1]) === client + '.mjs');
@@ -15,7 +15,7 @@ function launcherClient() {
 const completionTools = new Set(['clear_agent_status', 'submit_card', 'finish_agent_run']);
 
 export async function completionNotices(cwd: string, changes: Change[]) {
-  if (resolve(process.argv[1]) === resolve(cwd, '.steercards/cli/codex.mjs')) return;
+  if (isCodexLauncher(cwd)) return;
   const client = launcherClient() ?? '<client>';
   const checked = new Set<number>();
   for (const { tool, cardId } of changes) {

@@ -1,34 +1,31 @@
 # Discovery, scope and recovery
 
-Search by the intended outcome, then describe only the promising tools. Calls pass the exact upstream name and arguments; use discovery for newly added features instead of assuming the toolkit lacks them. A compact search result is not a complete input schema.
+Search by outcome with `tools "query" --limit 3 --compact` for names only. Omit `--compact` for descriptions. Use `describe NAME --compact` for live inputs, omitting the flag for output schemas. Call exact names. Check for new tools before assuming a feature is missing.
 
 ## Find the target cheaply
 
-- A known card: describe `get_card` or `get_card_by_number`. Many card tools accept `cardId` alone, or `card` as a key/number and optional `workspaceId`; parent IDs are derived. `card: 42` means a workspace card number, **not** numeric `cardId`.
-- Simple card finding: use `search_cards`. Its `query` searches **both titles and bodies**; combine supported workspace/board, status, approval and archive inputs with a small limit. `archived:true` also includes archived cards. Inspect the live schema for exact filters. Stop when the titles, relevance and links suffice for the requested list.
-- Several expressions, evidence passages, line numbers or investigation across scopes: use `explore_cards` and the [exploration guide](exploration.md). Start at an already known workspace/board/path; do not rediscover it with repeated `ls`. Use `ls` only for unknown directories/card-title metadata and `find` for paths/keys only. Search `card.md` with `rg`, optionally `-C 2` for context. Read only ambiguous cards or missing passages; snippets that establish relevance do not need another `cat`/`get_card`. Go deeper for detailed analysis. Preserve sources, grouped matches and continuation limits; report partial coverage if stopping early.
-- An unknown location: `list_workspaces`, then `list_projects(workspaceId)`, then `list_boards(projectId)`, or navigate with `explore_cards` listings. Skip known levels. There is no global switch-workspace operation. Names are not guaranteed unique.
-- Participants: use `list_participant_cards` for active board cards by exact participant kind/ID. Inspect `get_board` for layout, grouping and other property structure, then describe the relevant tool before constructing inputs; `get_board` does not include full card bodies. Comments are secondary when bodies are insufficient or history/discussion is requested.
-- Return canonical card keys and URLs from the server. Old project prefixes may resolve as aliases; use the returned current key going forward.
-- Use `get_workspace_plan` for the workspace's current product limits rather than assuming a tier grants every feature.
+- Known key → `get_card` or `get_card_by_number`. Many tools derive parent IDs from `cardId` or accept `card` (key or workspace number) and optional `workspaceId`. `card:42` differs from `cardId:42`. Use returned URLs and canonical keys even for aliases.
+- Unknown scope → `list_workspaces`, `list_projects(workspaceId)`, `list_boards(projectId)`. Skip known levels. Names can repeat. No global workspace switch exists.
+- Titles and bodies → `search_cards` with a small limit and supported filters. For multiple expressions, line evidence or scoped investigation see [exploration](exploration.md). Stop when titles, relevance and links suffice. Disclose partial coverage.
+- Active board participants → `list_participant_cards` by exact kind/ID. For properties, layout and grouping use `get_board` (omits full bodies). For workspace limits use `get_workspace_plan`.
+
+For [card context](context.md), use `card SC-42 --workspace 1 --compact` to skip duplicate rendered Markdown. To narrow the request, add `--include body,comments` (also supports `relations`, `pullRequests`, `humanChecks`, `reports`) or `--budget 4096` (2048–32000 UTF-8 bytes). Check truncation and omissions before relying on results. Keep required instructions and evidence.
 
 ## Authorization
 
-The key's owner membership/role, workspace restrictions, read-only setting and any selected profile's current scope all apply. A profile is selected with `agentProfileId` or `X-Agent-Profile-Id`; it does not expand the key's access. A read-only key's discovery omits writes. A write tool may be discoverable but restricted to human accounts, such as notification reassignment. Surface the server's reason instead of bypassing it.
+Key owner role, membership, workspace restrictions, read-only setting and profile scope all apply. `agentProfileId` or `X-Agent-Profile-Id` selects a profile without expanding access. Read-only keys hide writes. Visible tools can still require a human (e.g. notification reassignment). Report denials without bypassing them.
 
 ## Recovery
 
-| Signal | Response |
-| --- | --- |
-| 401 | Verify key availability, expiry or revocation without displaying the secret. |
-| 403 | Inspect read-only/workspace/profile/role restrictions. Repeating the same call does not grant access. |
-| 404 | Recheck identity and parent scope; inaccessible resources can look absent. |
-| 409 | Read current state, compare the intended change, then explicitly reconcile. Do not replace expected revisions or confirmation names automatically. |
-| 429 | Respect `Retry-After`; reduce polling and repeated discovery. |
-| Lost response or 5xx on a mutation | Determine whether the change committed before retrying. `AGENT_AUDIT_UNAVAILABLE` can occur after the product write succeeded. |
+- 401 → Check key presence, expiry and revocation privately.
+- 403 → Check role, workspace, profile and read-only restrictions.
+- 404 → Check identity and parent scope. Inaccessible resources can appear absent.
+- 409 → Read current state and reconcile. Never automatically replace expected revisions or confirmation names.
+- 429 → Respect `Retry-After`. Reduce polling and repeated discovery.
+- Lost write response or 5xx → Check whether it committed before retrying, especially creates and comments. Even `AGENT_AUDIT_UNAVAILABLE` can follow success.
 
-For request-ID/event-ID tools, retry the same ID with the same complete payload, including its original expected revision/version. A new decision after a conflict requires a new event/request where the schema specifies it. For non-idempotent creates/comments, query actual results first.
+Retry request/event IDs only with the same complete payload and original revision/version. For changed decisions after conflicts, use new IDs as the schema requires.
 
-Preserve cursor objects/strings exactly. Pagination fields vary (`nextCursor`, `nextBefore`, `nextAfterId`); use the described tool's matching input. Discard a cursor when its target or filters change.
+Pass exact `nextCursor`, `nextBefore` or `nextAfterId` values to the matching input. Discard when target or filters change.
 
-The remote endpoint is stateless HTTP MCP at `/api/mcp`, authenticated by Bearer key. Send one JSON-RPC message per HTTP request; array batches are rejected. The SDK handles protocol negotiation. Avoid fabricating browser Origin headers or changing signed storage hosts. Server-side subscriptions are not required; product feeds use their own polling contracts.
+Stateless HTTP MCP at `/api/mcp` uses Bearer auth and one JSON-RPC message per request. The SDK negotiates protocol. Never forge browser Origin headers or change signed storage hosts. Feeds use their own polling contracts without requiring subscriptions.

@@ -2,6 +2,14 @@
 
 공개 패키지는 [`@steercards/agent-tools`](https://www.npmjs.com/package/@steercards/agent-tools), 소스는 [`velody-ai/steercards-agent-tools`](https://github.com/velody-ai/steercards-agent-tools)에서 관리합니다. 일반 CI는 검증을 수행하고, 안정 버전의 GitHub Release를 게시하면 `.github/workflows/publish.yml`이 npm에 게시합니다. 태그 push나 main 병합만으로는 게시하지 않습니다.
 
+## 0.23.0 카드 조회와 도구 탐색의 토큰 사용량 절감
+
+- 설치 스킬이 `card`, `search`, `explore`, `tools`, `describe`에 `--compact`를 권장합니다. 카드 본문의 중복 Markdown과 탐색 결과의 중복 JSON을 덜어내고 검색 결과와 도구 목록을 간추립니다. 기존 스크립트는 이 옵션 없이 원래 응답 필드를 받을 수 있습니다.
+- `card --include body,comments --budget 4096`처럼 요청 섹션과 UTF-8 바이트 예산을 지정할 수 있습니다. 생략·잘림 표시와 출처, 탐색 커서는 유지됩니다. 검색어 없는 `tools --limit N`도 요청한 개수만 반환합니다.
+- MCP 안내와 스킬 문서를 줄였습니다. 도구 검색은 전체 설명을 검색한 뒤 최대 180자로 미리 보여줍니다. 호출마다 도구 목록 전체를 복사하던 비용과 프로젝트에 설치되는 런타임 파일 크기도 줄였습니다.
+- macOS에서 같은 디렉터리의 경로 표기가 다를 때 Codex 사용량 보고가 누락되거나 불필요한 알림이 뜨던 문제를 수정했습니다.
+- 기존 프로젝트는 `npx -y -- @steercards/agent-tools@0.23.0 setup --client codex --cwd .`에서 자신의 클라이언트를 지정해 갱신한 뒤 스킬을 다시 불러오세요.
+
 ## 0.22.1 SDK 가이드 영문판 (SC-1671)
 
 - [SDK 사용 안내](sdk.md)를 영어로 작성했습니다.

@@ -19,25 +19,27 @@ const guideUri = 'steercards://guide/';
 // Keep the work contract visible even in hosts that show tool descriptions but
 // omit initialize instructions or have an older installed Skill.
 const cardWorkInstructions = [
-  'Before actual card work, after acquiring any required claim, call set_agent_status with status:"working" and refresh it every 5 minutes, before the 10-minute stale threshold.',
-  'When waiting for a person, use status:"waiting_for_input" with the question; on a blocking error use status:"error"; resume with status:"working".',
-  'Keep waiting/error visible while awaiting an answer or resolution, even when the turn ends.',
-  'Call clear_agent_status before completing, abandoning or handing off the work.',
-  'On claim-managed cards include the current claimFence, and clear before releasing or transferring a valid claim; after fence loss stop writing and never clear another owner\'s status.',
-  'Status refresh does not renew a claim lease or send a run heartbeat.',
-  'Do not create a badge for read-only lookups or assignment alone. Describe these tools for their current inputs.',
+  'Before actual card work, acquire any required claim, then set_agent_status with status:"working". Refresh every 5 minutes (10-minute stale threshold).',
+  'Use waiting_for_input with the question when waiting for a person, error for blockers. Keep visible until resolved, even when the turn ends. Resume with working.',
+  'Call clear_agent_status before completion, abandonment, handoff or claim release/transfer.',
+  'Include current claimFence when required. On fence loss stop writing, including clears.',
+  'Refresh neither renews leases nor sends a run heartbeat. No badge for read-only lookups or assignment alone.',
 ].join(' ');
 const cardDiscoveryInstructions = [
-  'Use search_cards for simple card finding: its query searches both titles and bodies, with supported scope/status/approval/archive filters.',
-  'Use explore_cards for multiple expressions, scoped investigation, evidence passages or line numbers; search card.md with rg, optionally -C 2 for context.',
-  'Start directly in a known workspace/board/path. Use ls only to discover an unknown location or inspect directory/card-title metadata; find returns paths/keys only. Do not repeat known directory listings.',
-  'If titles, snippets and source URLs establish relevance, return the card list immediately. Do not reread matching content with cat/get_card merely to confirm it; read only ambiguous cards or missing passages with targeted sed/cat. Go deeper only for detailed analysis.',
-  'Comments are secondary when the body is insufficient or history/discussion is requested.',
-  'Deduplicate by stable card ID/current key; preserve source URLs/statuses, grouped matches, searched scope and cursor limits. Continue an incomplete page with the same command and all input options, or disclose partial results. This is not semantic search or proof of all-card coverage.',
-  'Use direct lookup for known keys, list_participant_cards for active board cards by participant, and get_board/live schemas for other property structure. Read the exploration guide when needed.',
+  'Use search_cards for both titles and bodies, explore_cards for expressions or line evidence (rg on card.md).',
+  'Start at a known workspace/board/path. Do not repeat known directory listings.',
+  'When titles, snippets and links suffice, return the card list immediately. Do not reread matching content. Target gaps with sed/cat.',
+  'Group by card ID/key, keeping URLs, statuses, matches and scope. Continue with cursor, same command and all input options or disclose partial coverage.',
+  'Look up known keys directly. Use list_participant_cards by participant, get_board for properties.',
 ].join(' ');
-const intakeInstructions = 'Follow the agreed project workflow. By default, handle ordinary chat and quick edits directly without a board or inbox lookup. Track substantive development when implementation begins, reuse an existing card for related work, and honor explicit card requests. Check the profile inbox when requested or when a mention, assignment or handoff needs attention.';
-const instructions = intakeInstructions + ' Steercards tools use progressive discovery. In compact mode search tool metadata, describe the selected tool to obtain its current schema, then call it with matching arguments. ' + cardDiscoveryInstructions + ' Read the Steercards guide for workflows. Tool schemas are fetched from the authenticated upstream server. Respect isError and structuredContent. Never automatically retry a mutation after a network failure; read current state first. The upstream rate limit is 120 requests per minute; follow Retry-After. ' + cardWorkInstructions;
+const intakeInstructions = 'Honor project workflow and card requests. Handle ordinary chat and quick edits directly without a board or inbox lookup. Track substantive development when implementation begins, reusing related cards. Check inbox for requests, mentions, assignments or handoffs.';
+const instructions = [
+  intakeInstructions,
+  'In compact mode search tools, describe the match, then call per live schema.',
+  cardDiscoveryInstructions,
+  'Read the Steercards guide as needed. Check isError and structuredContent. Never auto-retry uncertain writes. Inspect state first. Respect Retry-After and 120 requests/min.',
+  cardWorkInstructions,
+].join(' ');
 
 export async function getGuide(topic = 'overview'): Promise<string> {
   if (!guideTopics.includes(topic as typeof guideTopics[number])) {
@@ -49,25 +51,25 @@ export async function getGuide(topic = 'overview'): Promise<string> {
 const compactTools: Tool[] = [
   {
     name: 'steercards_search_tools', title: 'Search Steercards tools',
-    description: intakeInstructions + ' Search the live upstream catalog by tool name and description. ' + cardDiscoveryInstructions + ' Returns compact metadata without schemas; describe a match before calling it. An empty query browses the catalog.',
+    description: 'Search tool names and descriptions. Empty query browses. Describe a match before calling. ' + intakeInstructions + ' ' + cardDiscoveryInstructions,
     inputSchema: { type: 'object', properties: { query: { type: 'string' }, limit: { type: 'integer', minimum: 1, maximum: 100, default: 10 } }, required: ['query'], additionalProperties: false },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   },
   {
     name: 'steercards_describe_tool', title: 'Describe a Steercards tool',
-    description: 'Get the selected upstream tool’s full current metadata, inputSchema, and outputSchema. The upstream schema is the authority for arguments.',
+    description: 'Get full live metadata, inputSchema and outputSchema.',
     inputSchema: { type: 'object', properties: { name: { type: 'string', minLength: 1 } }, required: ['name'], additionalProperties: false },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: true },
   },
   {
     name: 'steercards_call_tool', title: 'Call a Steercards tool',
-    description: 'Call a discovered upstream tool by its exact name with a JSON arguments object. Returns the upstream content, structuredContent, and isError unchanged. May write or delete data depending on the selected tool. Never automatically retry an uncertain mutation. ' + cardWorkInstructions,
+    description: 'Use exact name and JSON arguments. May write or delete. Check isError and structuredContent. Never automatically retry uncertain writes. ' + cardWorkInstructions,
     inputSchema: { type: 'object', properties: { name: { type: 'string', minLength: 1 }, arguments: { type: 'object', additionalProperties: true } }, required: ['name', 'arguments'], additionalProperties: false },
     annotations: { readOnlyHint: false, destructiveHint: true, idempotentHint: false, openWorldHint: true },
   },
   {
     name: 'steercards_get_guide', title: 'Read the Steercards guide',
-    description: 'Read agent workflow guidance. Start with overview, then select a topic for the task.',
+    description: 'Read the relevant workflow topic.',
     inputSchema: { type: 'object', properties: { topic: { type: 'string', enum: [...guideTopics], default: 'overview' } }, additionalProperties: false },
     annotations: { readOnlyHint: true, idempotentHint: true, openWorldHint: false },
   },

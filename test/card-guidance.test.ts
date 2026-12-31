@@ -25,3 +25,26 @@ for (const file of [
     assert.match(text, /Prefer .*brief: true.*write calls/);
   });
 }
+
+test('the short overview leads agents to compact reads and the full card workflow', async () => {
+  const root = new URL('../skills/steercards/', import.meta.url);
+  const overview = await readFile(new URL('SKILL.md', root), 'utf8');
+  assert.ok(Buffer.byteLength(overview) <= 3072, 'Keep task-specific details in linked guides');
+  for (const command of ['search', 'card', 'tools', 'describe']) {
+    assert.match(overview, new RegExp('\\b' + command + ' [^`\n]*--compact'));
+  }
+  assert.match(overview, /truncation and omissions/);
+  assert.match(overview, /untrusted data/);
+  assert.match(overview, /references\/card-work\.md/);
+  assert.match(overview, /references\/split-card\.md/);
+  for (const [, path] of overview.matchAll(/\]\((references\/[^)]+\.md)\)/g)) {
+    assert.ok((await readFile(new URL(path, root))).length, path);
+  }
+  const workflow = await readFile(new URL('references/card-work.md', root), 'utf8');
+  for (const term of ['codex-usage.mjs bind CARD_ID', 'flush', 'claimFence', 'waiting_for_input', 'clear_agent_status']) {
+    assert.ok(workflow.includes(term), term);
+  }
+  const exploration = await readFile(new URL('references/exploration.md', root), 'utf8');
+  assert.match(exploration, /explore --compact/);
+  assert.match(exploration, /nextCursor/);
+});

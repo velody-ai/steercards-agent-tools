@@ -1,6 +1,6 @@
 import { parseArgs } from 'node:util';
 import { createInterface } from 'node:readline';
-import { createReadStream, readdirSync } from 'node:fs';
+import { createReadStream, readdirSync, realpathSync } from 'node:fs';
 import { mkdir, open, rename, readFile, readdir, stat, unlink, writeFile } from 'node:fs/promises';
 import { homedir } from 'node:os';
 import { basename, join, resolve } from 'node:path';
@@ -499,7 +499,14 @@ async function run() {
   }
 }
 
-if (process.argv[1] && resolve(process.argv[1]) === script) run().catch(error=>{
+// argv can contain a directory alias (e.g. /var on macOS) while the module
+// URL is canonical. Older Node 22 versions lack import.meta.main.
+function isEntryPoint() {
+  if (import.meta.main !== undefined) return import.meta.main;
+  try { return Boolean(process.argv[1]) && realpathSync(process.argv[1]) === script; }
+  catch { return false; }
+}
+if (isEntryPoint()) run().catch(error=>{
   // CLI errors can include command arguments. Only expose our own bounded messages.
   if (process.argv[2]==='report') {
     const message = reportMessage(error);

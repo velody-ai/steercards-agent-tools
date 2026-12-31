@@ -7,7 +7,8 @@ import { liveCommand } from './live-command.js';
 import { loadConfig } from './config.js';
 import { diagnose, profileStatus, updateProjectProfile, validateSelector } from './profiles.js';
 import { Runtime } from './runtime.js';
-import { moveCard, product, readCards } from './card-commands.js';
+import { compactRead, compactExploration } from './compact.js';
+import { contextOptions, moveCard, product, readCards } from './card-commands.js';
 import { projectUpdateNotice, checkForUpdate, legacyLauncherNotice } from './update-notice.js';
 import { pinnedRuntime } from './package.js';
 import { startServer } from './server.js';
@@ -38,13 +39,14 @@ steercards profile show
 steercards profile set <uuid|handle|@handle> [--workspace ID]
 steercards profile clear
 steercards search QUERY [--workspace ID] [--board ID] [--limit 20]
-steercards card CARD_KEY [--workspace ID] [--board ID]
+steercards card CARD_KEY [--workspace ID] [--board ID] [--include body,comments] [--budget BYTES]
+  Sections: body,relations,pullRequests,humanChecks,reports,comments. Budget: 2048–32000 UTF-8 bytes.
 steercards move CARD_KEY STATUS_NAME [--workspace ID] [--board ID]
 steercards usage report <CARD_KEY|CARD_ID> [--exec-json FILE] [--thread UUID] [--turn UUID | --all-turns]
   [--work NAME] [--workspace ID] [--profile UUID] [--title TITLE] [--client CLIENT] [--dry-run] [--json]
 steercards codex-exec <CARD_KEY|CARD_ID> [--work NAME] [--workspace ID] [--profile UUID]
   [--title TITLE] [--json-out FILE] [--client CLIENT] [--] <codex exec args...>
-steercards tools [query] [--limit 10]
+steercards tools [query] [--limit N] (default 10 matches, all without a query)
 steercards describe NAME
 steercards call NAME [--json JSON | --file PATH | --stdin] [--pretty]
 steercards code --board ID [--write] < program.js
@@ -78,7 +80,10 @@ Code setup emits safe progress JSONL to stderr and one final JSON report to stdo
 confirmation-required exits 0 with ok:false; wait for the user's key choice.
 --local uses this installation's absolute Node/CLI paths (works before npm release).
 Shell-less desktop chat cannot execute project CLI commands.
-JSON output is compact. Use --pretty for two-space indentation and the full call envelope.
+Use --compact for fewer tokens on reads. card skips rendered Markdown, search keeps
+identity, links, status labels and scope, explore collapses duplicate text, tools lists names,
+and describe skips outputSchema. Omit --compact for the original fields.
+Use --pretty for two-space indentation and the full call envelope.
 Tool/product errors exit nonzero. Only move retries an explicit rejection of the brief field.
 explore forwards one quoted read-only virtual command to explore_cards, not a shell.
 Use search_cards for simple title/body finding; explore for expressions and line evidence.
@@ -132,6 +137,7 @@ async function main() {
     'save-env': { type: 'boolean' }, runner: { type: 'string' }, 'new-session': { type: 'boolean' }, 'session-store': { type: 'string' },
     once: { type: 'boolean' }, exec: { type: 'string' }, 'after-seq': { type: 'string' }, 'until-replay-done': { type: 'boolean' },
     'project-file': { type: 'boolean' }, cwd: { type: 'string' }, 'env-file': { type: 'string' }, url: { type: 'string' }, mode: { type: 'string' },
+    compact: { type: 'boolean' }, include: { type: 'string' }, budget: { type: 'string' },
     pretty: { type: 'boolean' }, write: { type: 'boolean' }, json: { type: 'string' }, file: { type: 'string' }, stdin: { type: 'boolean' },
     client: { type: 'string' }, global: { type: 'boolean' }, output: { type: 'string' }, skill: { type: 'string' },
     limit: { type: 'string' }, connect: { type: 'boolean' }, local: { type: 'boolean' },
@@ -151,6 +157,13 @@ async function main() {
   if (values.version) { process.stdout.write(packageInfo.version + '\n'); return; }
   if (values.help || positionals.length === 0) { process.stdout.write(help); return; }
   const [command, name, ...extra] = positionals;
+  if (values.compact && !['card', 'search', 'explore', 'tools', 'describe'].includes(command)) {
+    throw new Error('--compact is supported by card, search, explore, tools and describe.');
+  }
+  if (command !== 'card' && (values.include !== undefined || values.budget !== undefined)) {
+    throw new Error('--include and --budget are only supported by card.');
+  }
+  const context = command === 'card' ? contextOptions(values.include, values.budget) : undefined;
   const options = { preferProjectFile: values['project-file'], cwd: values.cwd, envFile: values['env-file'], url: values.url };
   const liveFlags = ['handle', 'base-url', 'once', 'exec', 'runner', 'new-session', 'session-store', 'after-seq', 'until-replay-done'];
   const connectionFlags = ['device-name', 'save', 'save-env'];
@@ -196,8 +209,11 @@ async function main() {
   const cardCommand = command === 'move' || command === 'card' || command === 'search';
   if (cardCommand) {
     if (!name?.trim()) throw new Error(command + ' requires a card key or search text.');
+    const allowed = ['pretty', 'project-file', 'cwd', 'env-file', 'url', 'workspace', 'board'];
+    if (command === 'card') allowed.push('include', 'budget', 'compact');
+    if (command === 'search') allowed.push('limit', 'compact');
     for (const key of Object.keys(values)) {
-      if (!['pretty', 'project-file', 'cwd', 'env-file', 'url', 'workspace', 'board', ...(command === 'search' ? ['limit'] : [])].includes(key)) throw new Error('--' + key + ' is unsupported for ' + command + '. Use explore for board-scoped or paginated searches.');
+      if (!allowed.includes(key)) throw new Error('--' + key + ' is unsupported for ' + command + '. Use explore for board-scoped or paginated searches.');
     }
     if (values.board !== undefined && (!/^[1-9]\d*$/.test(values.board) || !Number.isSafeInteger(Number(values.board)))) throw new Error('--board must be a positive safe integer.');
     if (values.workspace !== undefined && (!/^[1-9]\d*$/.test(values.workspace) || !Number.isSafeInteger(Number(values.workspace)))) throw new Error('--workspace must be a positive safe integer.');
@@ -360,15 +376,26 @@ async function main() {
     }
     if (command === 'search' || command === 'card') {
       if (values.limit !== undefined && limit > 50) throw new Error('--limit must be from 1 to 50 for search.');
-      const result = await readCards(runtime, command, name!, values.workspace ? Number(values.workspace) : undefined, values.limit === undefined ? 20 : limit, values.board ? Number(values.board) : undefined);
+      const result = await readCards(runtime, command, name!, workspaceId,
+        values.limit === undefined ? 20 : limit, values.board ? Number(values.board) : undefined, context);
       if (!result?.ok) process.exitCode = 1;
-      output(result ?? { ok: false, error: 'No product result.' });
+      const payload = result ?? { ok: false, error: 'No product result.' };
+      output(values.compact ? compactRead(command, payload) : payload);
       return;
     }
     if (command === 'tools') {
-      output(name ? await runtime.searchTools(name, limit) : (await runtime.listTools()).map(tool => ({ name: tool.name, description: tool.description?.split('\n')[0] }))); return;
+      const tools = name ? await runtime.searchTools(name, limit)
+        : (await runtime.listTools()).slice(0, values.limit === undefined ? undefined : limit);
+      if (values.compact) output(tools.map(tool => tool.name));
+      else output(name ? tools : tools.map(tool => ({ name: tool.name, description: tool.description?.split('\n')[0] })));
+      return;
     }
-    if (command === 'describe') { output(await runtime.describeTool(name)); return; }
+    if (command === 'describe') {
+      const tool = await runtime.describeTool(name);
+      const { outputSchema, ...inputs } = tool;
+      output(values.compact ? inputs : tool);
+      return;
+    }
     if (command === 'doctor') {
       const report = await diagnose(runtime, config);
       output({ ok: report.connected, ...report });
@@ -392,7 +419,8 @@ async function main() {
       await signalUsage(config.cwd, changes);
       await completionNotices(config.cwd, changes);
     }
-    output(command === 'explore' || (command === 'call' && values.pretty) ? result : payload);
+    if (command === 'explore') output(values.compact && !failed ? compactExploration(result) : result);
+    else output(command === 'call' && values.pretty ? result : payload);
     if (failed) process.exitCode = 1;
   } finally { await runtime.close(); }
 }

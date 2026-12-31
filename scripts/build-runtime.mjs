@@ -19,6 +19,10 @@ const { metafile } = await build({
   mainFields: ['module', 'main'],
   format: 'esm',
   target: 'node22',
+  // Keep function names and readable stack frames in the self-contained CLI.
+  minifyWhitespace: true,
+  minifySyntax: true,
+  lineLimit: 160,
   banner: { js: 'import { createRequire as createBundleRequire } from "node:module"; const require = createBundleRequire(import.meta.url);' },
   plugins: [{
     name: 'embedded-package-assets',

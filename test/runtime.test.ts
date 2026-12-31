@@ -121,6 +121,25 @@ test('search omits schemas, describe preserves JSON Schema and metadata, unknown
   await assert.rejects(f.runtime.callTool('read_card', [] as unknown as Record<string, unknown>), /JSON object/);
 });
 
+test('discovery keeps full descriptions searchable and does not expose cached schemas or annotations', async t => {
+  const { runtime, tools, calls } = await fixture(t);
+  tools[0].description = 'Read a card and its description. ' + 'detail '.repeat(40) + 'needle';
+  tools[1].description = 'a'.repeat(177) + '🗂' + 'needle';
+  const matches = await runtime.searchTools('needle');
+  assert.equal(matches.length, 2);
+  const read = matches.find(tool => tool.name === 'read_card')!;
+  assert.equal(read.description, 'Read a card and its description. …');
+  assert.equal(matches.find(tool => tool.name === 'create_card')?.description, 'a'.repeat(177) + '…');
+  read.annotations!.readOnlyHint = false;
+  const described = await runtime.describeTool('read_card');
+  assert.deepEqual(described, tools[0]);
+  described.inputSchema.properties!.id = {};
+  described.annotations!.readOnlyHint = false;
+  assert.deepEqual(await runtime.listTools(), tools);
+  assert.deepEqual(await runtime.describeTool('read_card'), tools[0]);
+  assert.equal(calls.filter(rpc => rpc.method === 'tools/list').length, 2);
+});
+
 test('tool results preserve mixed content, structured data, metadata, and upstream errors', async t => {
   const { runtime } = await fixture(t);
   assert.deepEqual(await runtime.callTool('read_card', { id: 17 }), success);
@@ -253,6 +272,7 @@ test('compact and full local MCP modes expose their contract and preserve upstre
       }
       const list = await client.request({ method: 'tools/list' }, ListToolsResultSchema);
       if (mode === 'compact') {
+        assert.ok(instructions.length + JSON.stringify(list.tools).length < 5500, 'bound always-loaded guidance and tool metadata');
         assert.deepEqual(list.tools.map(tool => tool.name), ['steercards_search_tools', 'steercards_describe_tool', 'steercards_call_tool', 'steercards_get_guide']);
         assert.equal(f.calls.length, 0, 'compact registration must not connect upstream or expose its schemas');
         const workGuidanceStart = instructions.indexOf('Before actual card work');
