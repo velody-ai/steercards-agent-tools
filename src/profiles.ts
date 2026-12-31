@@ -3,7 +3,7 @@ import { Runtime } from './runtime.js';
 import { prepareProjectCredentials, type ProjectCredentials } from './setup-credentials.js';
 
 type Result = Awaited<ReturnType<Runtime['callTool']>>;
-type Profile = { id: string; handle: string; displayName: string; deactivatedAt: number | null };
+type Profile = { id: string; handle: string; displayName: string; isTemporary?: boolean; deactivatedAt: number | null };
 export type ProfileStatus = {
   id: string;
   source: Config['profileSource'];
@@ -14,7 +14,7 @@ export type ProfileStatus = {
 type Product = {
   ok?: boolean;
   error?: { code?: string };
-  data?: { workspaces?: { id: number }[]; profiles?: Profile[] };
+  data?: { workspaces?: { id: number }[]; profile?: Profile; profiles?: Profile[] };
 };
 const advice = 'Check the profile, key binding and read permissions, or use profile set or profile clear.';
 
@@ -99,18 +99,62 @@ export function validateSelector(selector: string) {
   }
 }
 
+function matchHandle(list: Profile[], selector: string, temporary = false) {
+  const matches = list.filter(item => item.handle === selector.replace(/^@/, ''));
+  if (!matches.length) throw new Error('Profile handle not found. Check --workspace ID.');
+  if (matches.length !== 1) throw new Error('Ambiguous profile handle. Use a profile UUID.');
+  const match = matches[0];
+  if (match.deactivatedAt != null) throw new Error('Profile is inactive. Choose an active profile.');
+  if (typeof match.id !== 'string' || !profileIdPattern.test(match.id)) throw new Error('Invalid profile UUID from server.');
+  if (temporary && match.isTemporary !== true) throw new Error('Target is not a temporary profile.');
+  return match.id;
+}
+
+type TemporaryCommand =
+  | { action: 'create'; name: string; parent?: string; handle?: string; bio?: string }
+  | { action: 'list'; parent?: string; all?: boolean }
+  | { action: 'end'; target: string };
+
+export async function temporaryProfile(config: Config, command: TemporaryCommand, workspaceId?: number) {
+  if (command.action === 'end') validateSelector(command.target);
+  else if (command.parent !== undefined) validateSelector(command.parent);
+  const runtime = new Runtime(config);
+  const key = config.agentKey;
+  try {
+    const workspace = workspaceId ?? await singleWorkspace(runtime, key);
+    async function listTemporary(parentProfileId?: string, includeInactive?: boolean) {
+      const list = checked(await runtime.callTool('list_temporary_agent_profiles', {
+        workspaceId: workspace, parentProfileId, includeInactive,
+      }), key)?.profiles;
+      if (!Array.isArray(list)) throw new Error('Invalid list_temporary_agent_profiles response.');
+      return list;
+    }
+
+    let data: Product['data'];
+    if (command.action === 'end') {
+      const profileId = profileIdPattern.test(command.target) ? command.target
+        : matchHandle(await listTemporary(), command.target, true);
+      data = checked(await runtime.callTool('end_temporary_agent_profile', { workspaceId: workspace, profileId }), key);
+    } else {
+      const parent = command.parent ?? (command.action === 'create' ? config.agentProfileId : undefined);
+      const parentProfileId = parent && !profileIdPattern.test(parent)
+        ? matchHandle(await profiles(runtime, key, workspace), parent) : parent;
+      if (command.action === 'list') return { profiles: await listTemporary(parentProfileId, command.all) };
+      data = checked(await runtime.callTool('create_temporary_agent_profile', {
+        workspaceId: workspace, parentProfileId, name: command.name, handle: command.handle, bio: command.bio,
+      }), key);
+    }
+    if (data?.profile?.isTemporary !== true) throw new Error('Invalid temporary profile response.');
+    return { profile: data.profile };
+  } finally { await runtime.close(); }
+}
+
 async function resolveHandle(config: Config, selector: string, workspaceId: number | undefined, signal: AbortSignal) {
   const runtime = new Runtime(config, { signal });
   try {
     workspaceId ??= await singleWorkspace(runtime, config.agentKey);
     const list = await profiles(runtime, config.agentKey, workspaceId);
-    const matches = list.filter(item => item.handle === selector.replace(/^@/, ''));
-    if (!matches.length) throw new Error('Profile handle not found. Check --workspace ID.');
-    if (matches.length !== 1) throw new Error('Ambiguous profile handle. Use a profile UUID.');
-    const match = matches[0];
-    if (match.deactivatedAt != null) throw new Error('Profile is inactive. Choose an active profile.');
-    if (typeof match.id !== 'string' || !profileIdPattern.test(match.id)) throw new Error('Invalid profile UUID from server.');
-    return match.id;
+    return matchHandle(list, selector);
   } finally { await runtime.close(); }
 }
 

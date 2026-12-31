@@ -635,6 +635,9 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
     let exchanges = 0, calls = 0;
     const codeCalls = [];
     const profileHeaders = [];
+    const tempCalls = [];
+    const tempTools = ['create_temporary_agent_profile', 'list_temporary_agent_profiles', 'end_temporary_agent_profile'];
+    const child = { id: '550e8400-e29b-41d4-a716-446655440001', handle: 'kanban', isTemporary: true, deactivatedAt: null };
     const profileId = '550e8400-e29b-41d4-a716-446655440000';
     const server = createServer(async (req, res) => {
       let body = '';
@@ -653,7 +656,14 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
         assert.deepEqual(rpc.params.clientInfo, { name: manifest.name, version: manifest.version });
         result = { protocolVersion: '2025-11-25', capabilities: { tools: {} }, serverInfo: { name: 'fixture', version: '1' } };
       }
-      else if (rpc.method === 'tools/list') result = { tools: ['list_workspaces', 'list_agent_profiles', 'create_card', 'add_comment'].map(name => ({ name, inputSchema: { type: 'object' } })) };
+      else if (rpc.method === 'tools/list') result = { tools: ['list_workspaces', 'list_agent_profiles', ...tempTools, 'create_card', 'add_comment'].map(name => ({ name, inputSchema: { type: 'object' } })) };
+      else if (tempTools.includes(rpc.params.name)) {
+        assert.equal(req.headers['x-agent-profile-id'], profileId);
+        tempCalls.push([rpc.params.name, rpc.params.arguments]);
+        const data = rpc.params.name === 'list_temporary_agent_profiles' ? { profiles: [child] }
+          : { profile: rpc.params.name === 'end_temporary_agent_profile' ? { ...child, deactivatedAt: 123 } : child };
+        result = { content: [], structuredContent: { ok: true, data } };
+      }
       else if (rpc.params.name === 'create_card' || rpc.params.name === 'add_comment') {
         codeCalls.push(rpc.params);
         result = { content: [], structuredContent: { ok: true, data: rpc.params.name === 'create_card' ? { card: { id: 72 } } : { comment: { id: 8 } } } };
@@ -705,6 +715,19 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
       assert.deepEqual(profileHeaders.slice(-2), [undefined, profileId]);
       assert.equal((await projectCli('doctor', '--connect')).profile.handle, 'builder');
       assert.equal(profileHeaders.at(-1), profileId);
+      const beforeTemp = await readFile(join(newProject, '.env'), 'utf8');
+      const created = await projectCli('profile', 'temp', 'create', 'Kanban', '--handle', 'kanban', '--bio', 'Board work', '--pretty');
+      assert.deepEqual(created, { ok: true, profile: child });
+      assert.deepEqual(await projectCli('profile', 'temp', 'list', '--parent', '@builder', '--all', '--workspace', '42'),
+        { ok: true, profiles: [child] });
+      assert.deepEqual(await projectCli('profile', 'temp', 'end', '@kanban'), { ok: true, profile: { ...child, deactivatedAt: 123 } });
+      assert.deepEqual(tempCalls, [
+        ['create_temporary_agent_profile', { workspaceId: 42, parentProfileId: profileId, name: 'Kanban', handle: 'kanban', bio: 'Board work' }],
+        ['list_temporary_agent_profiles', { workspaceId: 42, parentProfileId: profileId, includeInactive: true }],
+        ['list_temporary_agent_profiles', { workspaceId: 42 }],
+        ['end_temporary_agent_profile', { workspaceId: 42, profileId: child.id }],
+      ]);
+      assert.equal(await readFile(join(newProject, '.env'), 'utf8'), beforeTemp);
       assert.equal((await projectCli('profile', 'clear')).profile, null);
       assert.equal(await readFile(join(newProject, '.env'), 'utf8'), `STEERCARDS_AGENT_KEY=${token}\n`);
       const codeArgs = ['--', report.setup.cliPath, 'code', '--board', '19'];

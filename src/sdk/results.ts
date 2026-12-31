@@ -34,6 +34,16 @@ export type Card = CardSummary & { description: string; contentRevision: number;
 export type CardDetail = Card & { key: string; url: string; canonical: boolean; bodyRevision: number };
 export type Comment = ToolData & { id: number; body: string; createdAt: number };
 export type AgentProfile = ToolData & { id: string; workspaceId: number; handle: string; displayName: string };
+export type TemporaryAgentProfile = AgentProfile & {
+  isTemporary: true;
+  parentProfileId: string;
+  parentHandle: string;
+  parentDisplayName: string;
+  lastActiveAt: number;
+  expiresAt: number;
+  deactivatedAt: number | null;
+  bio?: string | null;
+};
 export type AgentRun = ToolData & { id: string; cardId: number; state: string; version: number };
 export type CardClaim = ToolData &
   ClaimFence & { cardId: number; leaseExpiresAt: number; state: 'active' | 'expired' | 'released' };
@@ -208,6 +218,9 @@ interface Results {
     };
   };
   clear_agent_status: { cleared: true; cardId: number };
+  create_temporary_agent_profile: { profile: TemporaryAgentProfile };
+  list_temporary_agent_profiles: { profiles: TemporaryAgentProfile[] };
+  end_temporary_agent_profile: { profile: TemporaryAgentProfile };
   list_agent_profiles: { profiles: AgentProfile[] };
   get_agent_profile: { profile: AgentProfile };
   create_agent_profile: { profile: AgentProfile };

@@ -48,7 +48,7 @@ test('every documented resource dispatches exactly one matching tool, forwarding
   const client = createSteercardsClient({ runtime, agentProfileId: '' });
   const guide = await readFile(new URL('../docs/sdk.md', import.meta.url), 'utf8');
   const rows = [...guide.matchAll(/^\| `(\w+)\.(\w+)` \| `(\w+)` \|$/gm)];
-  assert.equal(new Set(rows.map((row) => row[3])).size, 152);
+  assert.equal(new Set(rows.map((row) => row[3])).size, 155);
   const methods = Object.entries(client)
     .filter(([k]) => k !== 'raw')
     .flatMap(([ns, group]) => Object.keys(group).map((method) => ns + '.' + method));

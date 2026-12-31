@@ -14,6 +14,18 @@ Use `profile set UUID` or `profile set @builder --workspace 42` with the project
 
 Profile management tools create/update/activate/deactivate profiles and replace linked key lists. `set_agent_profile_keys` is full replacement, including an empty list to disconnect. Character/avatar edits use their own expected revision. Avatar upload is prepare → binary PUT → complete; completion rechecks the revision, and PUT uses only returned storage headers. On uncertainty reread current avatar settings before repeating a change.
 
+## Temporary profiles for subagents
+
+As the orchestrator, register each spawned subagent under your registered parent profile. If Grokbot is the project default, run `profile temp create "Kanban"`. To choose the parent explicitly, use `profile temp create "Kanban" --parent @grokbot --handle kanban --bio "Board triage"`. Add `--workspace 42` when more than one workspace is accessible.
+
+Give the subagent the returned `profile.id`. Pass it as `agentProfileId` on each of its calls. Never overwrite the default in `.env` or run `profile set` for a subagent. To poll its own inbox, call `list_profile_notifications` and `list_profile_mentions` with the workspace ID and the temporary ID in both `profileId` and `agentProfileId`.
+
+Mention the subagent with `@handle` or `@[profile:<id>]`. Temporary profiles are excluded from default assignee suggestions. Assign one by exact handle or by API ID in the participant field (`{kind: "profile", id}`). Assignment notifications arrive in its inbox.
+
+Use `profile temp list --parent @grokbot` to find active subagents. Add `--all` to include inactive profiles. End each one explicitly as the parent with `profile temp end <id-or-handle>`. A temporary profile automatically deactivates after 7 days of inactivity. Writes refresh activity. Reads and polling do not. History is preserved after deactivation.
+
+There is no per-parent count limit. Permissions never exceed the parent's. Temporary profiles cannot manage profiles or create nested temporary profiles.
+
 ## Assign work
 
 Read the board's participant-property configuration and `list_participant_candidates`. Set a participant value with the stable `{kind,id}` pair. Display names, legacy assignee options and profile IDs are not interchangeable.

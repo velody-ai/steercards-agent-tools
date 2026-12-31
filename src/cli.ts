@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { liveCommand } from './live-command.js';
 import { loadConfig } from './config.js';
-import { diagnose, profileStatus, updateProjectProfile, validateSelector } from './profiles.js';
+import { diagnose, profileStatus, temporaryProfile, updateProjectProfile, validateSelector } from './profiles.js';
 import { Runtime } from './runtime.js';
 import { compactRead, compactExploration } from './compact.js';
 import { contextOptions, moveCard, product, readCards } from './card-commands.js';
@@ -38,6 +38,9 @@ steercards listen [--handle <handle>] [--workspace ID]
 steercards profile show
 steercards profile set <uuid|handle|@handle> [--workspace ID]
 steercards profile clear
+steercards profile temp create <name> [--parent <id-or-handle>] [--workspace ID] [--handle <slug>] [--bio <text>]
+steercards profile temp list [--parent <id-or-handle>] [--workspace ID] [--all]
+steercards profile temp end <id-or-handle> [--workspace ID]
 steercards search QUERY [--workspace ID] [--board ID] [--limit 20]
 steercards card CARD_KEY [--workspace ID] [--board ID] [--include body,comments] [--budget BYTES]
   Sections: body,relations,pullRequests,humanChecks,reports,comments. Budget: 2048–32000 UTF-8 bytes.
@@ -133,6 +136,7 @@ async function main() {
   if (Number(process.versions.node.split('.')[0]) < 22) throw new Error('Steercards agent tools require Node.js 22 or newer. Install a supported Node.js version, then rerun setup.');
   if (await externalUsageCommand(process.argv.slice(2))) return;
   const { values, positionals } = parseArgs({ allowPositionals: true, strict: true, options: {
+    parent: { type: 'string' }, bio: { type: 'string' }, all: { type: 'boolean' },
     handle: { type: 'string' }, 'base-url': { type: 'string' }, 'device-name': { type: 'string' }, save: { type: 'boolean' },
     'save-env': { type: 'boolean' }, runner: { type: 'string' }, 'new-session': { type: 'boolean' }, 'session-store': { type: 'string' },
     once: { type: 'boolean' }, exec: { type: 'string' }, 'after-seq': { type: 'string' }, 'until-replay-done': { type: 'boolean' },
@@ -165,7 +169,9 @@ async function main() {
   }
   const context = command === 'card' ? contextOptions(values.include, values.budget) : undefined;
   const options = { preferProjectFile: values['project-file'], cwd: values.cwd, envFile: values['env-file'], url: values.url };
-  const liveFlags = ['handle', 'base-url', 'once', 'exec', 'runner', 'new-session', 'session-store', 'after-seq', 'until-replay-done'];
+  const temporary = command === 'profile' && name === 'temp';
+  const liveFlags = ['base-url', 'once', 'exec', 'runner', 'new-session', 'session-store', 'after-seq', 'until-replay-done'];
+  if (!temporary) liveFlags.push('handle');
   const connectionFlags = ['device-name', 'save', 'save-env'];
   if (command === 'connect' || command === 'listen') {
     if (command === 'connect' && (extra.length || (name === undefined) === (values.handle === undefined))) {
@@ -185,6 +191,9 @@ async function main() {
       runner: values.runner, newSession: values['new-session'], sessionStore: values['session-store'],
       afterSeq: values['after-seq'], untilReplayDone: values['until-replay-done'] });
   }
+  if (!temporary && [values.parent, values.bio, values.all].some(value => value !== undefined)) {
+    throw new Error('--parent, --bio and --all require profile temp.');
+  }
   if (Object.keys(values).some(key => liveFlags.includes(key) || connectionFlags.includes(key))) {
     throw new Error('Live Link options require connect or listen.');
   }
@@ -192,12 +201,12 @@ async function main() {
   const selector = values['agent-profile'];
   if (selector !== undefined && command !== 'setup') throw new Error('--agent-profile is only supported by setup.');
   if (selector !== undefined) validateSelector(selector);
-  const profileWorkspace = setting || selector !== undefined;
+  const profileWorkspace = setting || temporary || selector !== undefined;
   if (profileWorkspace && values.workspace !== undefined && (!/^[1-9]\d*$/.test(values.workspace) || !Number.isSafeInteger(Number(values.workspace)))) {
     throw new Error('--workspace must be a positive safe integer.');
   }
   const workspaceId = values.workspace ? Number(values.workspace) : undefined;
-  if (extra.length && !((setting || command === 'move') && extra.length === 1)) throw new Error('Unexpected extra arguments. Use --help.');
+  if (!temporary && extra.length && !((setting || command === 'move') && extra.length === 1)) throw new Error('Unexpected extra arguments. Use --help.');
   if (values.skill !== undefined && command !== 'skill') throw new Error('--skill is only supported by skill install or skill export.');
   if (values.write && command !== 'code') throw new Error('--write is only supported by code.');
   if (command === 'code') {
@@ -267,11 +276,28 @@ async function main() {
   if (values['setup-code-stdin'] || values['replace-agent-key'] || values['keep-agent-key'] || values['confirm-existing-key']) throw new Error('Installation code options are only supported by setup.');
   if (values['dry-run'] || values.npx) throw new Error('--dry-run and --npx are only supported by setup.');
   if (command === 'profile') {
+    const allowed = ['pretty', 'project-file', 'cwd', 'env-file', 'url', 'workspace'];
+    const [action, arg] = extra;
+    if (temporary && action === 'create') allowed.push('parent', 'handle', 'bio');
+    if (temporary && action === 'list') allowed.push('parent', 'all');
     for (const key of Object.keys(values)) {
-      if (!['pretty', 'project-file', 'cwd', 'env-file', 'url', 'workspace'].includes(key)) throw new Error(`--${key} is unsupported for profile.`);
+      if (!allowed.includes(key)) throw new Error(`--${key} is unsupported for profile.`);
+    }
+    if (temporary) {
+      if (action !== 'create' && action !== 'list' && action !== 'end') throw new Error('Use profile temp create, list or end.');
+      if (action === 'list' ? extra.length !== 1 : extra.length !== 2 || !arg.trim()) {
+        throw new Error('Use profile temp create <name>, list or end <id-or-handle>.');
+      }
+      const config = await loadConfig(options);
+      secret = config.agentKey;
+      const result = await temporaryProfile(config, action === 'create'
+        ? { action, name: arg, parent: values.parent, handle: values.handle, bio: values.bio }
+        : action === 'list' ? { action, parent: values.parent, all: values.all } : { action, target: arg }, workspaceId);
+      output({ ok: true, ...result });
+      return;
     }
     if (name === 'show') { output({ ok: true, profile: profileStatus(await loadConfig(options)) }); return; }
-    if (!(setting && extra[0]) && name !== 'clear') throw new Error('Use profile show, profile set <uuid|handle|@handle> or profile clear.');
+    if (!(setting && extra[0]) && name !== 'clear') throw new Error('Use profile show, profile set <uuid|handle|@handle>, profile clear or profile temp.');
     output({ ok: true, profile: await updateProjectProfile(options, setting ? extra[0] : null, workspaceId) });
     return;
   }

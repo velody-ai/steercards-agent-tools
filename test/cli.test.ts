@@ -229,3 +229,18 @@ test('Live Link validates runner flags before pairing or registration', () => {
     assert.match(conflict.stderr, /--runner.*--exec/);
   }
 });
+
+test('profile temp documents its commands and rejects misplaced flags with JSON errors', () => {
+  const help = cli(['--help']).stdout;
+  for (const action of ['create', 'list', 'end']) assert.ok(help.includes('profile temp ' + action));
+  for (const args of [
+    ['profile', 'temp', 'create'], ['profile', 'temp', 'list', 'extra'],
+    ['profile', 'temp', 'end', 'kanban', '--all'], ['profile', 'temp', 'list', '--handle', 'kanban'],
+    ['profile', 'temp', 'list', '--workspace', '0'], ['profile', 'clear', '--parent', 'builder'],
+  ]) {
+    const result = cli(args);
+    assert.equal(result.status, 1);
+    assert.equal(result.stdout, '');
+    assert.equal(JSON.parse(result.stderr).ok, false);
+  }
+});
