@@ -9,8 +9,24 @@ export function product(result: Awaited<ReturnType<Runtime['callTool']>>) {
   return result.content;
 }
 
-export async function readCards(runtime: Runtime, command: 'search' | 'card', term: string, workspaceId?: number, limit = 20, boardId?: number) {
-  if (command === 'card') return product(await runtime.callTool('get_card_context', { card: term, workspaceId, boardId }));
+const sections = ['body', 'relations', 'pullRequests', 'humanChecks', 'reports', 'comments'];
+
+export function contextOptions(include?: string, budget?: string) {
+  const requested = include?.split(',').map(section => section.trim());
+  if (requested?.some(section => !sections.includes(section))) {
+    throw new Error('--include expects comma-separated card sections: ' + sections.join(', '));
+  }
+  if (budget !== undefined && (!/^[1-9]\d*$/.test(budget) || Number(budget) < 2048 || Number(budget) > 32000)) {
+    throw new Error('--budget must be an integer from 2048 to 32000 (UTF-8 bytes).');
+  }
+  return {
+    ...(requested && { include: [...new Set(requested)] }),
+    ...(budget !== undefined && { budgetTokens: Number(budget) }),
+  };
+}
+
+export async function readCards(runtime: Runtime, command: 'search' | 'card', term: string, workspaceId?: number, limit = 20, boardId?: number, context?: ReturnType<typeof contextOptions>) {
+  if (command === 'card') return product(await runtime.callTool('get_card_context', { card: term, workspaceId, boardId, ...context }));
   if (workspaceId === undefined) {
     const scope = product(await runtime.callTool('list_workspaces'));
     if (!scope?.ok) return scope;

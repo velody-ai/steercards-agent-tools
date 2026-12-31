@@ -164,3 +164,88 @@ test('TPC-40 missing, ambiguous, or invalid statuses and missing cards prevent w
   await fails(/CARD_NOT_FOUND/, 'Todo');
   assert.ok(!requests.some(([name]) => name === 'move_card'));
 });
+
+test('compact card retains provenance and omissions, forwards scoped reads, and protects credentials', async () => {
+  const context = {
+    card: detail.data.card, sections: { body: '카드 본문', comments: '[]' }, truncated: ['comments'],
+    agentContext: { basis: { cardBodyRevision: 4 }, omissions: { instructions: { documents: 1, bytes: 55 } } },
+  };
+  const rendered = { ...context, markdown: '# SC-12\n카드 본문' };
+  const reply = { ok: true, data: rendered };
+  const { run, requests } = cliFixture(() => envelope(reply));
+  const original = await run('card', 'SC-12');
+  assert.deepEqual(JSON.parse(original.stdout), reply);
+  const compact = await run('card', 'SC-12', '--compact', '--include', 'body, comments,body', '--budget', '4096');
+  assert.equal(compact.code, 0, compact.stderr);
+  assert.deepEqual(JSON.parse(compact.stdout), { ok: true, data: context });
+  assert.deepEqual(requests, [
+    ['get_card_context', { card: 'SC-12' }],
+    ['get_card_context', { card: 'SC-12', include: ['body', 'comments'], budgetTokens: 4096 }],
+  ]);
+  reply.data.sections.body = key;
+  assert.match((await run('card', 'SC-12', '--compact')).stdout, /\[REDACTED\]/);
+  const legacy = { ok: true, data: { markdown: 'Only copy' } };
+  assert.deepEqual(JSON.parse((await cliFixture(() => envelope(legacy)).run('card', 'SC-12', '--compact')).stdout), legacy);
+});
+
+test('compact search preserves links, status labels, archive state and coverage', async () => {
+  const summary = { id: 7, boardId: 20, title: '로그인', key: 'SC-12', url: 'https://example.com/SC-12', archivedAt: 123 };
+  const label = { propertyName: 'Status', name: '완료' };
+  const card = { ...summary, projectName: 'Demo', statuses: [{ ...label, optionId: 8, propertyId: 4 }] };
+  const { run, requests } = cliFixture(() => envelope({ ok: true, data: { cards: [card] } }));
+  const args = ['search', '로그인', '--workspace', '1', '--board', '20', '--limit', '1'];
+  const full = JSON.parse((await run(...args)).stdout);
+  assert.deepEqual(full.data.cards, [card]);
+  const result = await run(...args, '--compact');
+  assert.equal(result.code, 0, result.stderr);
+  const scope = { workspaceId: 1, boardId: 20, limit: 1 };
+  assert.deepEqual(JSON.parse(result.stdout), {
+    ok: true, data: { cards: [{ ...summary, statuses: [label] }] }, scope, possiblyTruncated: true,
+  });
+  assert.deepEqual(requests, Array(2).fill(['search_cards', { query: '로그인', ...scope }]));
+});
+
+test('compact explore collapses only exact duplicates and preserves cursors, extra blocks and failures', async () => {
+  const page = { ok: true, data: { output: '', complete: false, nextCursor: 'opaque', stopReason: 'scan_limit', exitCode: null, sources: [], matches: [] } };
+  let reply: object = envelope(page);
+  const { run } = cliFixture(() => reply);
+  const explore = () => run('explore', 'ls /', '--workspace', '1', '--compact');
+  assert.deepEqual(JSON.parse((await explore()).stdout), page);
+  for (const content of [[textBlock('warning')], [...envelope(page).content, textBlock('extra')], []]) {
+    reply = { ...envelope(page), content };
+    assert.deepEqual(JSON.parse((await explore()).stdout), reply);
+  }
+  for (reply of [{ ...envelope(page), isError: true }, envelope({ ok: false, error: { code: 'BAD_INPUT' } })]) {
+    const result = await explore();
+    assert.equal(result.code, 1);
+    assert.deepEqual(JSON.parse(result.stdout), reply);
+  }
+});
+
+test('tools honors explicit limits without a query, compact discovery retains full inputs and annotations', async () => {
+  const { run, requests } = cliFixture(() => assert.fail('No tool calls during discovery'));
+  const catalog = JSON.parse((await run('tools')).stdout);
+  assert.ok(catalog.length > 2);
+  assert.deepEqual(JSON.parse((await run('tools', '--limit', '2')).stdout), catalog.slice(0, 2));
+  assert.deepEqual(JSON.parse((await run('tools', '--limit', '2', '--compact')).stdout), ['get_card', 'get_card_context']);
+  assert.deepEqual(JSON.parse((await run('tools', 'search', '--compact')).stdout), ['search_cards']);
+  const { outputSchema, ...expected } = JSON.parse((await run('describe', 'search_cards')).stdout);
+  assert.ok(outputSchema && expected.annotations.readOnlyHint && expected.inputSchema.properties.boardId);
+  assert.deepEqual(JSON.parse((await run('describe', 'search_cards', '--compact')).stdout), expected);
+  assert.deepEqual(requests, []);
+});
+
+test('reject invalid or misplaced compact read options before any call', async () => {
+  const { run, requests } = cliFixture(() => assert.fail('Unexpected tool request'));
+  for (const args of [
+    ['call', 'move_card', '--compact'], ['move', 'SC-1', 'done', '--compact'],
+    ['search', 'login', '--budget', '4096'], ['explore', 'ls /', '--workspace', '1', '--include', 'body'],
+    ['card', 'SC-1', '--include', 'body,'], ['card', 'SC-1', '--include', 'bogus'],
+    ...['2047', '32001', '3e3'].map(budget => ['card', 'SC-1', '--budget', budget]),
+  ]) {
+    const result = await run(...args);
+    assert.equal(result.code, 1, JSON.stringify(args));
+    assert.match(result.stderr, /--compact|--include|--budget/);
+  }
+  assert.deepEqual(requests, []);
+});

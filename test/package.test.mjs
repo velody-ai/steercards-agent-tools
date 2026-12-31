@@ -449,6 +449,11 @@ test('packed npm launchers preserve project env-file semantics', { timeout: 2400
         } finally { await client.close(); }
       }
       assert.equal(calls.length, 10);
+      const compact = json(await run(bin, ['explore', '--compact', '--workspace', '123', command,
+        '--max-chars', '2000', '--cursor', first.data.nextCursor, ...filters, ...options], { cwd: consumer }));
+      assert.deepEqual(compact, { ...second, _meta: { fixture: 'preserved' } });
+      assert.deepEqual(calls.at(-1), { workspaceId: 123, command, maxChars: 2000, cursor: first.data.nextCursor, ...filterArgs });
+      assert.equal(calls.length, 11);
       const zip = join(temp, 'exploration-skill.zip');
       json(await run(bin, ['skill', 'export', '--output', zip], { cwd: consumer }));
       const files = unzipSync(await readFile(zip));

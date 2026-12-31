@@ -1,5 +1,6 @@
 import { execFile } from 'node:child_process';
-import { resolve } from 'node:path';
+import { realpathSync } from 'node:fs';
+import { basename, dirname, resolve } from 'node:path';
 import { promisify } from 'node:util';
 
 const execute = promisify(execFile);
@@ -17,8 +18,18 @@ export function usageChange(tool:string,raw:unknown,args:Record<string,unknown>,
     statusChanged:data?.statusChanged,agentProfileId:typeof agentProfileId==='string' ? agentProfileId : undefined};
 }
 
+// Node resolves cwd through directory aliases but argv may retain the alias.
+export function isCodexLauncher(cwd: string) {
+  const entry = process.argv[1];
+  if (!entry || basename(entry) !== 'codex.mjs') return false;
+  const dir = resolve(cwd, '.steercards/cli');
+  if (resolve(dirname(entry)) === dir) return true;
+  try { return realpathSync(dirname(entry)) === realpathSync(dir); }
+  catch { return false; }
+}
+
 export async function signalUsage(cwd:string, writes:Change[]) {
-  if (!process.env.CODEX_THREAD_ID || resolve(process.argv[1])!==resolve(cwd,'.steercards/cli/codex.mjs')) return;
+  if (!process.env.CODEX_THREAD_ID || !isCodexLauncher(cwd)) return;
   const confirmed = writes.filter(w=>transitions.has(w.tool) || checkpoints.has(w.tool));
   const targets = confirmed.filter(w=>transitions.has(w.tool) && w.statusChanged!==false && w.cardId);
   if (!confirmed.length) return;

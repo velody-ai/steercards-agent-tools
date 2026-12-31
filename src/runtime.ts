@@ -9,6 +9,16 @@ import { packageInfo } from './package.js';
 
 export type ToolSummary = Pick<Tool, 'name' | 'title' | 'annotations'> & { description?: string };
 
+/** Search previews only. Full text stays searchable and available via describeTool. */
+function preview(description: string): string {
+  if (description.length <= 180) return description;
+  const prefix = description.slice(0, 178).replace(/[\uD800-\uDBFF]$/u, '');
+  const sentence = prefix.lastIndexOf('. ');
+  if (sentence > 0) return prefix.slice(0, sentence + 1) + ' …';
+  const word = prefix.lastIndexOf(' ');
+  return (word > 0 ? prefix.slice(0, word) : prefix) + '…';
+}
+
 /** Extract only a small, machine-readable code; arbitrary error prose stays private. */
 async function httpErrorCode(response: Response, agentKey: string): Promise<string | undefined> {
   if (!response.headers.get('content-type')?.toLowerCase().includes('application/json') || !response.body) {
@@ -112,8 +122,13 @@ export class Runtime {
   }
 
   async listTools({ refresh = false }: { refresh?: boolean } = {}): Promise<Tool[]> {
+    return structuredClone(await this.readCatalog(refresh));
+  }
+
+  /** Internal snapshot. Clone only what crosses the public API boundary. */
+  private async readCatalog(refresh = false): Promise<Tool[]> {
     if (this.closed) throw new Error('Steercards runtime is closed.');
-    if (this.catalog && !refresh) return structuredClone(this.catalog);
+    if (this.catalog && !refresh) return this.catalog;
     if (!this.listing) {
       this.listing = (async () => {
         try {
@@ -142,7 +157,7 @@ export class Runtime {
         } catch (error) { throw this.safeError(error); }
       })().finally(() => { this.listing = undefined; });
     }
-    return structuredClone(await this.listing);
+    return this.listing;
   }
 
   async searchTools(query: string, limit = 10): Promise<ToolSummary[]> {
@@ -151,7 +166,7 @@ export class Runtime {
     const terms = query.toLocaleLowerCase().trim().split(/\s+/).filter(Boolean);
     // Stateless upstream servers cannot deliver catalog-change notifications.
     // An explicit discovery search therefore refreshes the current catalog.
-    return (await this.listTools({ refresh: true })).map(tool => {
+    return (await this.readCatalog(true)).map(tool => {
       const name = tool.name.toLocaleLowerCase();
       const text = `${name} ${tool.title ?? ''} ${tool.description ?? ''}`.toLocaleLowerCase();
       const score = terms.every(term => text.includes(term))
@@ -162,23 +177,27 @@ export class Runtime {
       .slice(0, limit).map(({ tool }) => ({
         name: tool.name,
         ...(tool.title ? { title: tool.title } : {}),
-        ...(tool.description ? { description: tool.description.length > 360 ? `${tool.description.slice(0, 357)}...` : tool.description } : {}),
-        ...(tool.annotations ? { annotations: tool.annotations } : {}),
+        ...(tool.description ? { description: preview(tool.description) } : {}),
+        ...(tool.annotations ? { annotations: structuredClone(tool.annotations) } : {}),
       }));
   }
 
   async describeTool(name: string): Promise<Tool> {
+    return structuredClone(await this.lookupTool(name));
+  }
+
+  private async lookupTool(name: string): Promise<Tool> {
     if (typeof name !== 'string' || !name) throw new Error('A tool name is required.');
-    let tool = (await this.listTools()).find(item => item.name === name);
+    let tool = (await this.readCatalog()).find(item => item.name === name);
     // A new server tool can be called without restarting the local process.
-    if (!tool) tool = (await this.listTools({ refresh: true })).find(item => item.name === name);
+    if (!tool) tool = (await this.readCatalog(true)).find(item => item.name === name);
     if (!tool) throw new Error('Unknown Steercards tool. Search or refresh the upstream catalog.');
     return tool;
   }
 
   async callTool(name: string, args: Record<string, unknown> = {}): Promise<CallToolResult> {
     if (!args || typeof args !== 'object' || Array.isArray(args)) throw new Error('Tool arguments must be a JSON object.');
-    await this.describeTool(name);
+    await this.lookupTool(name);
     try {
       // Low-level request deliberately preserves error results without applying an
       // outputSchema intended for successful results. No mutation retry is made.
